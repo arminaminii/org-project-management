@@ -107,7 +107,7 @@ export async function GET() {
         actualAvg: data.count > 0 ? data.actual / data.count : 0,
       }))
 
-    return NextResponse.json({
+    const responseData = {
       totalPrograms,
       activePrograms,
       completedPrograms,
@@ -128,7 +128,12 @@ export async function GET() {
         updatedAt: a.updatedAt?.toISOString() ?? null,
       })),
       monthlyProgressTrend,
-    })
+    }
+
+    // Set cache headers — cache for 30 seconds
+    const headers = new Headers()
+    headers.set('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=300')
+    return NextResponse.json(responseData, { headers })
   } catch (error) {
     console.error('Dashboard API error:', error)
     return NextResponse.json(

@@ -1,5 +1,8 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
+import { getSession } from '@/lib/auth'
+import { canCreate, canView, hasPermission, type Role } from '@/lib/rbac'
+import { validateProgram } from '@/lib/validation'
 
 function calculateWeightedProgress(
   activities: { progressPercent: number; weight: number | null }[]
@@ -17,8 +20,29 @@ function calculateWeightedProgress(
   return activities.reduce((s, a) => s + a.progressPercent, 0) / activities.length
 }
 
+// ---------------------------------------------------------------------------
+// GET /api/programs — List programs (auth + RBAC required)
+// ---------------------------------------------------------------------------
+
 export async function GET(request: NextRequest) {
   try {
+    // Auth check
+    const session = await getSession()
+    if (!session) {
+      return NextResponse.json(
+        { error: 'دسترسی غیرمجاز' },
+        { status: 401 }
+      )
+    }
+
+    // RBAC: everyone can view
+    if (!canView(session.role as Role)) {
+      return NextResponse.json(
+        { error: 'شما دسترسی مشاهده برنامه‌ها را ندارید' },
+        { status: 403 }
+      )
+    }
+
     const { searchParams } = new URL(request.url)
 
     const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10))
@@ -30,6 +54,10 @@ export async function GET(request: NextRequest) {
     const deputyId = searchParams.get('deputyId')
     const managementId = searchParams.get('managementId')
     const search = searchParams.get('search')
+    const progressMin = searchParams.get('progressMin')
+    const progressMax = searchParams.get('progressMax')
+    const dateFrom = searchParams.get('dateFrom')
+    const dateTo = searchParams.get('dateTo')
     const sortBy = searchParams.get('sortBy') ?? 'programName'
     const sortOrder = searchParams.get('sortOrder') ?? 'asc'
 
@@ -59,6 +87,22 @@ export async function GET(request: NextRequest) {
         { programCode: { contains: search } },
         { projectTitle: { contains: search } },
       ]
+    }
+
+    // Progress range filter
+    if (progressMin || progressMax) {
+      const progressFilter: Record<string, number> = {}
+      if (progressMin) progressFilter.gte = parseFloat(progressMin)
+      if (progressMax) progressFilter.lte = parseFloat(progressMax)
+      where.progressPercent = progressFilter
+    }
+
+    // Date range filter (on plannedStartDate)
+    if (dateFrom || dateTo) {
+      const dateFilter: Record<string, Date> = {}
+      if (dateFrom) dateFilter.gte = new Date(dateFrom)
+      if (dateTo) dateFilter.lte = new Date(dateTo)
+      where.plannedStartDate = dateFilter
     }
 
     // Determine sort
@@ -144,6 +188,9 @@ export async function GET(request: NextRequest) {
       }
     })
 
+    // Set cache headers — cache for 1 minute
+    const headers = new Headers()
+    headers.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
     return NextResponse.json({
       items,
       pagination: {
@@ -152,11 +199,102 @@ export async function GET(request: NextRequest) {
         total,
         totalPages: Math.ceil(total / limit),
       },
-    })
+    }, { headers })
   } catch (error) {
     console.error('Programs API error:', error)
     return NextResponse.json(
       { error: 'Failed to fetch programs' },
+      { status: 500 }
+    )
+  }
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/programs — Create a new program (auth + canCreate + validation)
+// ---------------------------------------------------------------------------
+
+export async function POST(request: NextRequest) {
+  try {
+    // Auth check
+    const session = await getSession()
+    if (!session) {
+      return NextResponse.json(
+        { error: 'دسترسی غیرمجاز' },
+        { status: 401 }
+      )
+    }
+
+    // RBAC: only PROJECT_MANAGER and above can create
+    if (!canCreate(session.role as Role)) {
+      return NextResponse.json(
+        { error: 'شما دسترسی ایجاد برنامه را ندارید' },
+        { status: 403 }
+      )
+    }
+
+    const body = await request.json()
+
+    // Validation
+    const validation = validateProgram(body)
+    if (!validation.valid) {
+      return NextResponse.json(
+        { error: 'خطا در اعتبارسنجی', errors: validation.errors },
+        { status: 400 }
+      )
+    }
+
+    // Create the program
+    const program = await db.program.create({
+      data: {
+        programCode: body.programCode,
+        programName: body.programName,
+        projectTitle: body.projectTitle ?? null,
+        ownerUnitId: body.ownerUnitId,
+        fiscalYearId: body.fiscalYearId,
+        programNumber: body.programNumber ?? null,
+        goal: body.goal ?? null,
+        description: body.description ?? null,
+        plannedStartDate: body.plannedStartDate
+          ? new Date(body.plannedStartDate)
+          : null,
+        plannedEndDate: body.plannedEndDate
+          ? new Date(body.plannedEndDate)
+          : null,
+        overallWeight: body.overallWeight ?? null,
+        priority: body.priority ?? null,
+        statusId: body.statusId ?? null,
+        progressPercent: body.progressPercent ?? 0,
+        parentProgramId: body.parentProgramId ?? null,
+        createdBy: session.userId,
+      },
+      include: {
+        ownerUnit: {
+          select: {
+            organizationId: true,
+            organizationName: true,
+            organizationCode: true,
+          },
+        },
+        status: true,
+      },
+    })
+
+    // Audit log
+    await db.auditLog.create({
+      data: {
+        tableName: 'Program',
+        rowPk: program.programId,
+        action: 'I',
+        newData: JSON.stringify(program),
+        changedBy: session.userId,
+      },
+    })
+
+    return NextResponse.json(program, { status: 201 })
+  } catch (error) {
+    console.error('Create program error:', error)
+    return NextResponse.json(
+      { error: 'خطا در ایجاد برنامه' },
       { status: 500 }
     )
   }

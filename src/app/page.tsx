@@ -4,6 +4,7 @@ import React, { Suspense } from 'react'
 import { useAppStore, ViewType } from '@/lib/store'
 import { Sidebar, Header } from '@/components/shared'
 import { Providers } from '@/components/providers'
+import AuthGuard from '@/components/auth-guard'
 
 // Lazy load views
 import DashboardView from '@/components/dashboard-view'
@@ -16,6 +17,8 @@ import DeputyManagementView from '@/components/deputy-management-view'
 import DictionaryView from '@/components/dictionary-view'
 import ReportsView from '@/components/reports-view'
 import SettingsView from '@/components/settings-view'
+import ImportExcelView from '@/components/import-excel-view'
+import ArchitectureView from '@/components/architecture-view'
 
 // ============================================================================
 // View Router
@@ -36,8 +39,10 @@ function ViewRouter() {
     'reports': <ReportsView />,
     'performance': <PerformanceView />,
     'dictionary': <DictionaryView />,
+    'import-export': <ImportExcelView />,
     'users': <SettingsView />,
     'settings': <SettingsView />,
+    'architecture': <ArchitectureView />,
     'project-detail': <ProjectDetailView />,
     'deputy-detail': <DeputyManagementView />,
     'management-detail': <DeputyManagementView />,
@@ -90,12 +95,14 @@ function AppLayout() {
 }
 
 // ============================================================================
-// Page Entry
+// Page Entry — wrapped with AuthGuard
 // ============================================================================
 export default function Home() {
   return (
     <Providers>
-      <AppLayout />
+      <AuthGuard>
+        <AppLayout />
+      </AuthGuard>
     </Providers>
   )
 }

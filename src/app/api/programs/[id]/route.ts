@@ -1,5 +1,7 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
+import { logAudit, diffObjects } from '@/lib/audit'
+import { validateProgram, canEdit, canDelete } from '@/lib/validation'
 
 interface ActivityNode {
   activityId: number
@@ -93,6 +95,9 @@ function buildActivityTree(
   return roots
 }
 
+// ============================================================================
+// GET /api/programs/[id]
+// ============================================================================
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -290,6 +295,199 @@ export async function GET(
     console.error('Program detail API error:', error)
     return NextResponse.json(
       { error: 'Failed to fetch program' },
+      { status: 500 }
+    )
+  }
+}
+
+// ============================================================================
+// PATCH /api/programs/[id] — Update a program with audit trail
+// ============================================================================
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params
+    const programId = parseInt(id, 10)
+    if (isNaN(programId)) {
+      return NextResponse.json({ error: 'Invalid program ID' }, { status: 400 })
+    }
+
+    // Parse body
+    const body = await request.json()
+
+    // Validate input
+    const validation = validateProgram(body)
+    if (!validation.valid) {
+      return NextResponse.json({ error: 'Validation failed', errors: validation.errors }, { status: 400 })
+    }
+
+    // RBAC check — use provided role or default to VIEWER
+    const userRole = body._role as string | undefined
+    if (!canEdit(userRole)) {
+      return NextResponse.json({ error: 'شما اجازه ویرایش ندارید' }, { status: 403 })
+    }
+
+    const userId = body._userId as number | undefined
+
+    // Fetch existing program for audit diff
+    const existing = await db.program.findUnique({
+      where: { programId },
+    })
+    if (!existing || !existing.isActive || existing.deletedAt) {
+      return NextResponse.json({ error: 'Program not found' }, { status: 404 })
+    }
+
+    // Build update data (only allow updatable fields)
+    const updateData: Record<string, unknown> = { updatedAt: new Date() }
+    if (userId) updateData.updatedBy = userId
+
+    const updatableFields = [
+      'programName', 'projectTitle', 'ownerUnitId', 'fiscalYearId',
+      'programNumber', 'goal', 'description', 'overallWeight',
+      'priority', 'statusId', 'progressPercent', 'isActive',
+    ]
+    for (const field of updatableFields) {
+      if (body[field] !== undefined) {
+        updateData[field] = body[field]
+      }
+    }
+
+    // Date fields
+    if (body.plannedStartDate !== undefined) {
+      updateData.plannedStartDate = body.plannedStartDate ? new Date(body.plannedStartDate) : null
+    }
+    if (body.plannedEndDate !== undefined) {
+      updateData.plannedEndDate = body.plannedEndDate ? new Date(body.plannedEndDate) : null
+    }
+    if (body.plannedDurationDays !== undefined) {
+      updateData.plannedDurationDays = body.plannedDurationDays
+    }
+
+    // Capture old values for audit
+    const oldSnapshot: Record<string, unknown> = {}
+    for (const key of Object.keys(updateData)) {
+      if (key in existing) {
+        oldSnapshot[key] = (existing as Record<string, unknown>)[key]
+      }
+    }
+
+    // Update the program
+    const updated = await db.program.update({
+      where: { programId },
+      data: updateData,
+      include: {
+        ownerUnit: {
+          select: {
+            organizationId: true,
+            organizationName: true,
+            organizationCode: true,
+          },
+        },
+        status: true,
+      },
+    })
+
+    // Compute diff and log audit
+    const { changed, oldData, newData } = diffObjects(oldSnapshot, updateData)
+    if (changed) {
+      await logAudit({
+        tableName: 'Program',
+        rowPk: programId,
+        action: 'U',
+        oldData,
+        newData,
+        changedBy: userId ?? null,
+      })
+    }
+
+    return NextResponse.json({
+      programId: updated.programId,
+      programCode: updated.programCode,
+      programName: updated.programName,
+      projectTitle: updated.projectTitle,
+      ownerUnit: updated.ownerUnit,
+      status: updated.status
+        ? { statusId: updated.status.statusId, code: updated.status.statusCode, name: updated.status.statusName }
+        : null,
+      progressPercent: updated.progressPercent,
+      updatedAt: updated.updatedAt?.toISOString() ?? null,
+    })
+  } catch (error) {
+    console.error('Program update API error:', error)
+    return NextResponse.json(
+      { error: 'Failed to update program' },
+      { status: 500 }
+    )
+  }
+}
+
+// ============================================================================
+// DELETE /api/programs/[id] — Soft delete with audit trail
+// ============================================================================
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params
+    const programId = parseInt(id, 10)
+    if (isNaN(programId)) {
+      return NextResponse.json({ error: 'Invalid program ID' }, { status: 400 })
+    }
+
+    // Get role from query param or header
+    const { searchParams } = new URL(request.url)
+    const userRole = searchParams.get('role') ?? undefined
+    if (!canDelete(userRole)) {
+      return NextResponse.json({ error: 'شما اجازه حذف ندارید' }, { status: 403 })
+    }
+
+    const userId = searchParams.get('userId') ? parseInt(searchParams.get('userId')!, 10) : undefined
+
+    // Check existence
+    const existing = await db.program.findUnique({
+      where: { programId },
+    })
+    if (!existing || !existing.isActive || existing.deletedAt) {
+      return NextResponse.json({ error: 'Program not found' }, { status: 404 })
+    }
+
+    // Soft delete
+    const deleted = await db.program.update({
+      where: { programId },
+      data: {
+        deletedAt: new Date(),
+        isActive: false,
+        updatedBy: userId ?? null,
+        updatedAt: new Date(),
+      },
+    })
+
+    // Log audit
+    await logAudit({
+      tableName: 'Program',
+      rowPk: programId,
+      action: 'D',
+      oldData: {
+        programName: existing.programName,
+        programCode: existing.programCode,
+        isActive: existing.isActive,
+      },
+      newData: { deletedAt: deleted.deletedAt?.toISOString(), isActive: false },
+      changedBy: userId ?? null,
+    })
+
+    return NextResponse.json({
+      programId: deleted.programId,
+      deleted: true,
+      deletedAt: deleted.deletedAt?.toISOString(),
+    })
+  } catch (error) {
+    console.error('Program delete API error:', error)
+    return NextResponse.json(
+      { error: 'Failed to delete program' },
       { status: 500 }
     )
   }

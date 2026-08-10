@@ -159,10 +159,13 @@ export async function GET(request: NextRequest) {
       progressPercent: Math.round(rollUpProgress(node) * 100) / 100,
     }))
 
+    // Set cache headers — cache for 5 minutes (org structure rarely changes)
+    const headers = new Headers()
+    headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600')
     return NextResponse.json({
       tree: treeWithRollup,
       totalNodes: allOrgs.length,
-    })
+    }, { headers })
   } catch (error) {
     console.error('Organization API error:', error)
     return NextResponse.json(

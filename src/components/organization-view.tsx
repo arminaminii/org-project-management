@@ -1,8 +1,8 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Building2, Users, AlertTriangle, ChevronLeft } from 'lucide-react'
+import { Building2, Users, AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -16,8 +16,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { TreeNode, ProgressBar } from '@/components/shared'
+import { ProgressBar } from '@/components/shared'
 import { useAppStore } from '@/lib/store'
+import { useLazyTree } from '@/hooks/use-lazy-tree'
 
 // ============================================================================
 // Types
@@ -213,6 +214,100 @@ function DetailPanel({ node }: { node: OrgNode | null }) {
 }
 
 // ============================================================================
+// Lazy Tree Node Component
+// ============================================================================
+function LazyTreeNode({
+  node,
+  level = 0,
+  onSelect,
+  selectedId,
+  showProgress = true,
+  expandedIds,
+  toggleExpand,
+  isLoading,
+}: {
+  node: any
+  level?: number
+  onSelect?: (node: any) => void
+  selectedId?: number | null
+  showProgress?: boolean
+  expandedIds: Set<number>
+  toggleExpand: (id: number) => void
+  isLoading: Set<number>
+}) {
+  const nodeId = node.id ?? node.organizationId
+  const hasChildren = (node.children && node.children.length > 0) || node.programCount > 0
+  const isExpanded = expandedIds.has(nodeId)
+  const isSelected = selectedId === nodeId
+  const isCurrentlyLoading = isLoading.has(nodeId)
+
+  // Determine if we need to show expand chevron even without children loaded
+  // For nodes at level 0 and 1, children are already loaded
+  // For deeper nodes, children may not be loaded yet
+  const showExpandControl = hasChildren || level >= 1
+
+  return (
+    <div>
+      <div
+        className={`flex items-center gap-1.5 py-1.5 px-2 rounded-md cursor-pointer transition-colors
+          ${isSelected ? 'bg-primary/10 text-primary' : 'hover:bg-accent'}
+        `}
+        style={{ paddingRight: `${level * 20 + 8}px` }}
+        onClick={() => {
+          if (showExpandControl) toggleExpand(nodeId)
+          onSelect?.(node)
+        }}
+      >
+        {showExpandControl ? (
+          isCurrentlyLoading ? (
+            <Loader2 className="w-4 h-4 shrink-0 text-muted-foreground animate-spin" />
+          ) : isExpanded ? (
+            <ChevronLeft className="w-4 h-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRight className="w-4 h-4 shrink-0 text-muted-foreground" />
+          )
+        ) : (
+          <span className="w-4 shrink-0" />
+        )}
+        {node.type === 'DEPUTY' && <Users className="w-4 h-4 shrink-0 text-violet-500" />}
+        {node.type === 'MANAGEMENT' && <Building2 className="w-4 h-4 shrink-0 text-sky-500" />}
+        {node.type === 'COMPANY' && <Building2 className="w-4 h-4 shrink-0 text-primary" />}
+        {!['COMPANY', 'DEPUTY', 'MANAGEMENT'].includes(node.type) && <Building2 className="w-4 h-4 shrink-0 text-muted-foreground" />}
+        <span className="text-sm truncate flex-1">{node.name}</span>
+        {showProgress && node.progress !== undefined && (
+          <span className={`text-xs font-medium tabular-nums ${
+            node.progress >= 80 ? 'text-emerald-600' :
+            node.progress >= 50 ? 'text-sky-600' :
+            node.progress >= 25 ? 'text-amber-600' :
+            'text-red-600'
+          }`}>{Math.round(node.progress)}%</span>
+        )}
+        {node.programCount > 0 && (
+          <Badge variant="outline" className="text-[10px] h-4 px-1">{node.programCount}</Badge>
+        )}
+      </div>
+      {isExpanded && node.children && node.children.length > 0 && (
+        <div>
+          {node.children.map((child: any) => (
+            <LazyTreeNode
+              key={child.id ?? child.organizationId}
+              node={child}
+              level={level + 1}
+              onSelect={onSelect}
+              selectedId={selectedId}
+              showProgress={showProgress}
+              expandedIds={expandedIds}
+              toggleExpand={toggleExpand}
+              isLoading={isLoading}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
 // Organization View Component
 // ============================================================================
 export default function OrganizationView() {
@@ -231,10 +326,53 @@ export default function OrganizationView() {
     },
   })
 
+  // ---- Lazy tree: fetch children on expand ----
+  const fetchChildren = useCallback(async (parentId: number) => {
+    const res = await fetch(`/api/organization/${parentId}`)
+    if (!res.ok) return []
+    const detail = await res.json()
+    // The API returns children as part of the detail response
+    const children = (detail.children || []).map((c: any) => ({
+      id: c.organizationId,
+      name: c.organizationName,
+      type: c.organizationType,
+      progress: 0,
+      programCount: 0,
+      children: [],
+    }))
+    return children
+  }, [])
+
+  // Convert root tree data to the format expected by useLazyTree
+  const rootTreeNodes = React.useMemo(() => {
+    if (!data?.tree) return []
+    return data.tree.map(mapOrgNodeToTreeNode)
+  }, [data])
+
+  const {
+    nodes: lazyNodes,
+    expandedIds,
+    toggleExpand,
+    isLoading: lazyLoadingIds,
+  } = useLazyTree({
+    fetchChildren,
+    rootNodes: rootTreeNodes,
+  })
+
   // ---- Handle node selection ----
   const handleNodeSelect = (node: any) => {
-    setSelectedNode(node as OrgNode)
-    setSelectedOrgId(node.organizationId)
+    // Find the original OrgNode to preserve full data for detail panel
+    const findOrgNode = (nodes: OrgNode[], id: number): OrgNode | null => {
+      for (const n of nodes) {
+        if (n.organizationId === id) return n
+        const found = findOrgNode(n.children, id)
+        if (found) return found
+      }
+      return null
+    }
+    const orgNode = data?.tree ? findOrgNode(data.tree, node.id ?? node.organizationId) : null
+    setSelectedNode(orgNode || (node as OrgNode))
+    setSelectedOrgId(node.id ?? node.organizationId)
   }
 
   // ---- Error state ----
@@ -303,17 +441,20 @@ export default function OrganizationView() {
             <CardContent>
               {isLoading ? (
                 <TreeSkeleton />
-              ) : data?.tree && data.tree.length > 0 ? (
+              ) : lazyNodes.length > 0 ? (
                 <ScrollArea className="max-h-[600px]">
                   <div>
-                    {data.tree.map((node) => (
-                      <TreeNode
-                        key={node.organizationId}
-                        node={mapOrgNodeToTreeNode(node)}
+                    {lazyNodes.map((node: any) => (
+                      <LazyTreeNode
+                        key={node.id ?? node.organizationId}
+                        node={node}
                         level={0}
                         onSelect={handleNodeSelect}
                         selectedId={selectedOrgId}
                         showProgress={true}
+                        expandedIds={expandedIds}
+                        toggleExpand={toggleExpand}
+                        isLoading={lazyLoadingIds}
                       />
                     ))}
                   </div>

@@ -1,0 +1,1020 @@
+     1→// ============================================================================
+     2→//  Seed script — Iranian Insurance Company Project Management System
+     3→//  Populates SQLite DB with realistic Persian/Farsi data.
+     4→//  Idempotent: uses upsert / check-before-insert patterns.
+     5→//  Run: bunx tsx prisma/seed.ts
+     6→// ============================================================================
+     7→
+     8→import { PrismaClient } from '@prisma/client'
+     9→
+    10→const db = new PrismaClient()
+    11→
+    12→// ---------------------------------------------------------------------------
+    13→// Helpers
+    14→// ---------------------------------------------------------------------------
+    15→
+    16→// 1405/01/01 = 2026-03-21 (Jalali New Year → Gregorian)
+    17→const BASE_GREGORIAN = new Date(2026, 2, 21)
+    18→
+    19→function jalaliMonthStart(jm: number): Date {
+    20→  let days = 0
+    21→  for (let m = 1; m < jm; m++) {
+    22→    days += m <= 6 ? 31 : 30
+    23→  }
+    24→  const d = new Date(BASE_GREGORIAN)
+    25→  d.setDate(d.getDate() + days)
+    26→  return d
+    27→}
+    28→
+    29→function jalaliDate(jm: number, jd: number): Date {
+    30→  let days = 0
+    31→  for (let m = 1; m < jm; m++) {
+    32→    days += m <= 6 ? 31 : 30
+    33→  }
+    34→  days += jd - 1
+    35→  const d = new Date(BASE_GREGORIAN)
+    36→  d.setDate(d.getDate() + days)
+    37→  return d
+    38→}
+    39→
+    40→function daysBetween(start: Date, end: Date): number {
+    41→  return Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
+    42→}
+    43→
+    44→function addDays(d: Date, n: number): Date {
+    45→  const r = new Date(d)
+    46→  r.setDate(r.getDate() + n)
+    47→  return r
+    48→}
+    49→
+    50→// ---------------------------------------------------------------------------
+    51→// Main seed
+    52→// ---------------------------------------------------------------------------
+    53→async function main() {
+    54→  console.log('🌱 Seeding database...\n')
+    55→
+    56→  // ========================================================================
+    57→  // 0. StatusDictionary
+    58→  // ========================================================================
+    59→  console.log('0  Seeding StatusDictionary...')
+    60→
+    61→  // Schema has statusCode @unique, so we suffix with entity type
+    62→  const statusDefs = [
+    63→    { statusCode: 'NOT_STARTED_PROG', statusName: 'شروع نشده', entityType: 'PROGRAM', description: 'برنامه هنوز آغاز نشده' },
+    64→    { statusCode: 'IN_PROGRESS_PROG', statusName: 'در حال اجرا', entityType: 'PROGRAM', description: 'برنامه در حال انجام است' },
+    65→    { statusCode: 'COMPLETED_PROG',   statusName: 'تکمیل شده',  entityType: 'PROGRAM', description: 'برنامه به پایان رسیده' },
+    66→    { statusCode: 'DELAYED_PROG',     statusName: 'تأخیر',       entityType: 'PROGRAM', description: 'برنامه با تأخیر مواجه است' },
+    67→    { statusCode: 'ON_HOLD_PROG',     statusName: 'متوقف',      entityType: 'PROGRAM', description: 'برنامه موقتاً متوقف شده' },
+    68→    { statusCode: 'CANCELLED_PROG',   statusName: 'لغو شده',    entityType: 'PROGRAM', description: 'برنامه لغو شده است' },
+    69→    { statusCode: 'NOT_STARTED_ACT',  statusName: 'شروع نشده', entityType: 'ACTIVITY', description: 'فعالیت هنوز آغاز نشده' },
+    70→    { statusCode: 'IN_PROGRESS_ACT',  statusName: 'در حال اجرا', entityType: 'ACTIVITY', description: 'فعالیت در حال انجام است' },
+    71→    { statusCode: 'COMPLETED_ACT',    statusName: 'تکمیل شده',  entityType: 'ACTIVITY', description: 'فعالیت به پایان رسیده' },
+    72→    { statusCode: 'DELAYED_ACT',      statusName: 'تأخیر',       entityType: 'ACTIVITY', description: 'فعالیت با تأخیر مواجه است' },
+    73→    { statusCode: 'ON_HOLD_ACT',      statusName: 'متوقف',      entityType: 'ACTIVITY', description: 'فعالیت موقتاً متوقف شده' },
+    74→    { statusCode: 'CANCELLED_ACT',    statusName: 'لغو شده',    entityType: 'ACTIVITY', description: 'فعالیت لغو شده است' },
+    75→  ]
+    76→
+    77→  for (const s of statusDefs) {
+    78→    await db.statusDictionary.upsert({
+    79→      where: { statusCode: s.statusCode },
+    80→      update: { statusName: s.statusName, description: s.description, entityType: s.entityType },
+    81→      create: s,
+    82→    })
+    83→  }
+    84→
+    85→  const statuses = await db.statusDictionary.findMany()
+    86→  const progStatusMap: Record<string, number> = {}
+    87→  const actStatusMap: Record<string, number> = {}
+    88→  for (const s of statuses) {
+    89→    if (s.entityType === 'PROGRAM') progStatusMap[s.statusCode.replace('_PROG', '')] = s.statusId
+    90→    if (s.entityType === 'ACTIVITY') actStatusMap[s.statusCode.replace('_ACT', '')] = s.statusId
+    91→  }
+    92→
+    93→  console.log(`   ✅ ${statuses.length} statuses created`)
+    94→
+    95→  // ========================================================================
+    96→  // 1. FiscalYear
+    97→  // ========================================================================
+    98→  console.log('1  Seeding FiscalYear...')
+    99→
+   100→  const fy1405 = await db.fiscalYear.upsert({
+   101→    where: { yearCode: '1405' },
+   102→    update: {},
+   103→    create: {
+   104→      yearCode: '1405',
+   105→      startDate: new Date('2026-03-21'),
+   106→      endDate: new Date('2027-03-20'),
+   107→      isActive: true,
+   108→    },
+   109→  })
+   110→
+   111→  console.log(`   ✅ FiscalYear 1405 (id=${fy1405.fiscalYearId})`)
+   112→
+   113→  // ========================================================================
+   114→  // 2. MeasurementPeriod
+   115→  // ========================================================================
+   116→  console.log('2  Seeding MeasurementPeriod...')
+   117→
+   118→  const periods = [
+   119→    { periodCode: 'MONTHLY',    periodName: 'ماهانه',   monthCount: 1 },
+   120→    { periodCode: 'QUARTERLY',  periodName: 'سه ماهه',  monthCount: 3 },
+   121→    { periodCode: 'SEMIANNUAL', periodName: 'شش ماهه',  monthCount: 6 },
+   122→    { periodCode: 'ANNUAL',     periodName: 'سالانه',   monthCount: 12 },
+   123→  ]
+   124→
+   125→  for (const p of periods) {
+   126→    await db.measurementPeriod.upsert({
+   127→      where: { periodCode: p.periodCode },
+   128→      update: { periodName: p.periodName, monthCount: p.monthCount },
+   129→      create: p,
+   130→    })
+   131→  }
+   132→
+   133→  const mpAll = await db.measurementPeriod.findMany()
+   134→  console.log(`   ✅ ${mpAll.length} measurement periods`)
+   135→
+   136→  // ========================================================================
+   137→  // 3. Organization tree
+   138→  // ========================================================================
+   139→  console.log('3  Seeding Organization tree...')
+   140→
+   141→  // 3a. Root company
+   142→  const company = await db.organization.upsert({
+   143→    where: { organizationCode: 'CO-0' },
+   144→    update: {},
+   145→    create: {
+   146→      organizationCode: 'CO-0',
+   147→      organizationName: 'شرکت بیمه',
+   148→      organizationType: 'COMPANY',
+   149→      hierarchyLevel: 0,
+   150→      hierarchyPath: '/',
+   151→      sortOrder: 0,
+   152→    },
+   153→  })
+   154→
+   155→  // 3b. Eight deputies
+   156→  const deputyNames = [
+   157→    'معاونت توسعه بازار و شبکه فروش',
+   158→    'معاونت فنی بیمه های اموال',
+   159→    'مرکز فناوری و نوآوری',
+   160→    'معاونت برنامه ریزی و توسعه',
+   161→    'معاونت فنی بیمه های اشخاص و مسئولیت',
+   162→    'معاونت مالی و اقتصادی',
+   163→    'معاونت توسعه پشتیبانی و توسعه منابع انسانی',
+   164→    'مدیریت های مستقل',
+   165→  ]
+   166→
+   167→  const deputies: { name: string; org: { organizationId: number; parentOrganizationId: number | null } }[] = []
+   168→  for (let i = 0; i < deputyNames.length; i++) {
+   169→    const code = `DEP-${String(i + 1).padStart(2, '0')}`
+   170→    const org = await db.organization.upsert({
+   171→      where: { organizationCode: code },
+   172→      update: {},
+   173→      create: {
+   174→        organizationCode: code,
+   175→        organizationName: deputyNames[i],
+   176→        organizationType: 'DEPUTY',
+   177→        parentOrganizationId: company.organizationId,
+   178→        hierarchyLevel: 1,
+   179→        sortOrder: i + 1,
+   180→      },
+   181→    })
+   182→    deputies.push({ name: deputyNames[i], org })
+   183→  }
+   184→
+   185→  // 3c. Twenty-eight managements (from seed.sql mapping)
+   186→  const mgmtDeputyMap: [string, string][] = [
+   187→    ['امور شعب و نمایندگان', 'معاونت توسعه بازار و شبکه فروش'],
+   188→    ['بازاریابی و مناقصات', 'معاونت توسعه بازار و شبکه فروش'],
+   189→    ['بیمه های باربری، هواپیما و کشتی', 'معاونت فنی بیمه های اموال'],
+   190→    ['بیمه های اتومبیل', 'معاونت فنی بیمه های اموال'],
+   191→    ['بیمه های مهندسی و انرژی', 'معاونت فنی بیمه های اموال'],
+   192→    ['بیمه های آتش سوزی', 'معاونت فنی بیمه های اموال'],
+   193→    ['فناوری اطلاعات', 'مرکز فناوری و نوآوری'],
+   194→    ['کسب و کارهای نوین', 'مرکز فناوری و نوآوری'],
+   195→    ['طرح و برنامه', 'معاونت برنامه ریزی و توسعه'],
+   196→    ['تشکیلات و روشها', 'معاونت برنامه ریزی و توسعه'],
+   197→    ['مسئولیت و طرح های خاص', 'معاونت فنی بیمه های اشخاص و مسئولیت'],
+   198→    ['بیمه های عمر، حوادث و درمان', 'معاونت فنی بیمه های اشخاص و مسئولیت'],
+   199→    ['بیمه های عمر و سرمایه گذاری', 'معاونت فنی بیمه های اشخاص و مسئولیت'],
+   200→    ['امور مالی', 'معاونت مالی و اقتصادی'],
+   201→    ['مدیریت سرمایه گذاری', 'معاونت مالی و اقتصادی'],
+   202→    ['امور مشتریان', 'معاونت توسعه پشتیبانی و توسعه منابع انسانی'],
+   203→    ['روابط عمومی و ارتباطات', 'معاونت توسعه پشتیبانی و توسعه منابع انسانی'],
+   204→    ['منابع انسانی', 'معاونت توسعه پشتیبانی و توسعه منابع انسانی'],
+   205→    ['آموزش', 'معاونت توسعه پشتیبانی و توسعه منابع انسانی'],
+   206→    ['پشتیبانی', 'معاونت توسعه پشتیبانی و توسعه منابع انسانی'],
+   207→    ['حقوقی و امور قراردادها', 'مدیریت های مستقل'],
+   208→    ['حراست', 'مدیریت های مستقل'],
+   209→    ['مبارزه با پولشویی و تامین مالی تروریسم', 'مدیریت های مستقل'],
+   210→    ['مرکز بانک - بیمه', 'مدیریت های مستقل'],
+   211→    ['حسابرسی داخلی', 'مدیریت های مستقل'],
+   212→    ['ریسک و اکچوئری', 'مدیریت های مستقل'],
+   213→    ['بازرسی و پیگیریهای ویژه', 'مدیریت های مستقل'],
+   214→    ['بیمه های اتکائی و بین الملل', 'مدیریت های مستقل'],
+   215→  ]
+   216→
+   217→  const managements: { name: string; org: { organizationId: number; parentOrganizationId: number | null; hierarchyPath: string | null } }[] = []
+   218→  for (let i = 0; i < mgmtDeputyMap.length; i++) {
+   219→    const [mgmtName, depName] = mgmtDeputyMap[i]
+   220→    const parentDep = deputies.find(d => d.name === depName)!
+   221→    const code = `MNG-${String(i + 1).padStart(3, '0')}`
+   222→    const org = await db.organization.upsert({
+   223→      where: { organizationCode: code },
+   224→      update: {},
+   225→      create: {
+   226→        organizationCode: code,
+   227→        organizationName: mgmtName,
+   228→        organizationType: 'MANAGEMENT',
+   229→        parentOrganizationId: parentDep.org.organizationId,
+   230→        hierarchyLevel: 2,
+   231→        sortOrder: i + 1,
+   232→      },
+   233→    })
+   234→    managements.push({ name: mgmtName, org })
+   235→  }
+   236→
+   237→  // 3d. Materialize hierarchy paths
+   238→  await db.organization.update({
+   239→    where: { organizationId: company.organizationId },
+   240→    data: { hierarchyPath: '/' },
+   241→  })
+   242→  for (const d of deputies) {
+   243→    await db.organization.update({
+   244→      where: { organizationId: d.org.organizationId },
+   245→      data: { hierarchyPath: `/${company.organizationId}/` },
+   246→    })
+   247→  }
+   248→  for (const m of managements) {
+   249→    const parent = await db.organization.findFirst({
+   250→      where: { organizationId: m.org.parentOrganizationId! },
+   251→    })
+   252→    await db.organization.update({
+   253→      where: { organizationId: m.org.organizationId },
+   254→      data: { hierarchyPath: `${parent!.hierarchyPath}${parent!.organizationId}/` },
+   255→    })
+   256→  }
+   257→
+   258→  const orgCount = await db.organization.count()
+   259→  console.log(`   ✅ ${orgCount} organizations (1 company + ${deputies.length} deputies + ${managements.length} managements)`)
+   260→
+   261→  // ========================================================================
+   262→  // 4. OrganizationAlias
+   263→  // ========================================================================
+   264→  console.log('4  Seeding OrganizationAlias...')
+   265→
+   266→  const aliasDefs: [string, string, string][] = [
+   267→    // [canonicalName, aliasName, aliasType]
+   268→    ['امور شعب و نمایندگان', 'امور شعب', 'ALIAS'],
+   269→    ['امور شعب و نمایندگان', 'معاونت توسعه بازار', 'ALIAS'],
+   270→    ['بازاریابی و مناقصات', 'بازاریابی', 'ALIAS'],
+   271→    ['بازاریابی و مناقصات', 'معاونت توسعه بازار', 'ALIAS'],
+   272→    ['بیمه های باربری، هواپیما و کشتی', 'باربری', 'ABBREVIATION'],
+   273→    ['بیمه های اتومبیل', 'اتومبیل', 'ABBREVIATION'],
+   274→    ['بیمه های اتومبیل', 'فنی اتومبیل', 'ALIAS'],
+   275→    ['بیمه های مهندسی و انرژی', 'مهندسی', 'ABBREVIATION'],
+   276→    ['مسئولیت و طرح های خاص', 'مسئولیت', 'ABBREVIATION'],
+   277→    ['بیمه های آتش سوزی', 'آتش سوزی', 'ABBREVIATION'],
+   278→    ['حقوقی و امور قراردادها', 'حقوقی', 'ABBREVIATION'],
+   279→    ['حقوقی و امور قراردادها', 'امور حقوقی و قرارداد ها', 'ALIAS'],
+   280→    ['مبارزه با پولشویی و تامین مالی تروریسم', 'پولشویی', 'ABBREVIATION'],
+   281→    ['مبارزه با پولشویی و تامین مالی تروریسم', 'مبارزه با پولشویی تامین مالی و تروریسم', 'ALIAS'],
+   282→    ['مرکز بانک - بیمه', 'بانک بیمه', 'ABBREVIATION'],
+   283→    ['حسابرسی داخلی', 'حسابرسی', 'ABBREVIATION'],
+   284→    ['حسابرسی داخلی', 'مدیریت حسابرسی داخلی و تطبیق مقررات', 'LEGACY'],
+   285→    ['ریسک و اکچوئری', 'ریسک', 'ABBREVIATION'],
+   286→    ['ریسک و اکچوئری', 'مدیریت ریسک', 'LEGACY'],
+   287→    ['فناوری اطلاعات', 'فاوا', 'ABBREVIATION'],
+   288→    ['فناوری اطلاعات', 'آی تی', 'ABBREVIATION'],
+   289→    ['فناوری اطلاعات', 'IT', 'ABBREVIATION'],
+   290→    ['فناوری اطلاعات', 'مدیریت فناوری اطلاعات', 'LEGACY'],
+   291→    ['فناوری اطلاعات', 'فن آوری اطلاعات', 'TYPO'],
+   292→    ['فناوری اطلاعات', 'مرکز نوآوری', 'ALIAS'],
+   293→    ['کسب و کارهای نوین', 'کسب و کار', 'ABBREVIATION'],
+   294→    ['طرح و برنامه', 'مدیرت طرح و برنامه', 'TYPO'],
+   295→    ['طرح و برنامه', 'طرح برنامه', 'ABBREVIATION'],
+   296→    ['تشکیلات و روشها', 'مدیرت تشکیلات و روش ها', 'TYPO'],
+   297→    ['بیمه های عمر، حوادث و درمان', 'درمان', 'ABBREVIATION'],
+   298→    ['بیمه های عمر، حوادث و درمان', 'مدیریت درمان', 'LEGACY'],
+   299→    ['بیمه های عمر، حوادث و درمان', 'درمان،عمر و حوادث', 'ALIAS'],
+   300→    ['بیمه های عمر و سرمایه گذاری', 'عمر و سرمایه گذاری', 'ABBREVIATION'],
+   301→    ['بیمه های عمر و سرمایه گذاری', 'مدیریت عمر و سرمایه گذاری', 'LEGACY'],
+   302→    ['امور مالی', 'مالی', 'ABBREVIATION'],
+   303→    ['مدیریت سرمایه گذاری', 'سرمایه گذاری', 'ABBREVIATION'],
+   304→    ['منابع انسانی', 'سرمایه انسانی', 'ALIAS'],
+   305→    ['آموزش', 'اموزش', 'TYPO'],
+   306→    ['آموزش', 'اداره آموزش', 'LEGACY'],
+   307→    ['بازرسی و پیگیریهای ویژه', 'بازرسی', 'ABBREVIATION'],
+   308→    ['بازرسی و پیگیریهای ویژه', 'بازرسی ویژه و پیگیری', 'ALIAS'],
+   309→    ['بیمه های اتکائی و بین الملل', 'اتکائی', 'ABBREVIATION'],
+   310→    ['بیمه های اتکائی و بین الملل', 'اتکایی', 'TYPO'],
+   311→    ['روابط عمومی و ارتباطات', 'روابط عمومی', 'ABBREVIATION'],
+   312→    ['روابط عمومی و ارتباطات', 'مدیریت روابط عمومی', 'LEGACY'],
+   313→  ]
+   314→
+   315→  let aliasCount = 0
+   316→  for (const [canonicalName, aliasName, aliasType] of aliasDefs) {
+   317→    const mgmt = managements.find(m => m.name === canonicalName)
+   318→    if (!mgmt) continue
+   319→    try {
+   320→      await db.organizationAlias.upsert({
+   321→        where: { organizationId_aliasName: { organizationId: mgmt.org.organizationId, aliasName } },
+   322→        update: {},
+   323→        create: {
+   324→          organizationId: mgmt.org.organizationId,
+   325→          aliasName,
+   326→          aliasType,
+   327→          source: 'نام نظیر مدیریت ها.xlsx',
+   328→          confidenceScore: 1.0,
+   329→        },
+   330→      })
+   331→      aliasCount++
+   332→    } catch (_e) {
+   333→      // skip duplicates
+   334→    }
+   335→  }
+   336→
+   337→  console.log(`   ✅ ${aliasCount} organization aliases`)
+   338→
+   339→  // ========================================================================
+   340→  // 5. DictionaryTerm (mirror aliases)
+   341→  // ========================================================================
+   342→  console.log('5  Seeding DictionaryTerm...')
+   343→
+   344→  // Delete existing for idempotency
+   345→  await db.dictionaryTerm.deleteMany({})
+   346→
+   347→  let dictCount = 0
+   348→  const allAliases = await db.organizationAlias.findMany()
+   349→  for (const alias of allAliases) {
+   350→    const org = await db.organization.findUnique({ where: { organizationId: alias.organizationId } })
+   351→    if (!org) continue
+   352→    await db.dictionaryTerm.create({
+   353→      data: {
+   354→        entityType: 'UNIT',
+   355→        canonicalId: org.organizationId,
+   356→        originalTerm: alias.aliasName,
+   357→        normalizedTerm: org.organizationName,
+   358→        termType: alias.aliasType,
+   359→        source: alias.source,
+   360→        confidence: alias.confidenceScore,
+   361→      },
+   362→    })
+   363→    dictCount++
+   364→  }
+   365→
+   366→  console.log(`   ✅ ${dictCount} dictionary terms`)
+   367→
+   368→  // ========================================================================
+   369→  // 6. Users
+   370→  // ========================================================================
+   371→  console.log('6  Seeding Users...')
+   372→
+   373→  function mgmtOrgId(name: string): number {
+   374→    return managements.find(m => m.name === name)!.org.organizationId
+   375→  }
+   376→
+   377→  const userDefs = [
+   378→    { username: 'admin',   fullName: 'مدیر سیستم',           role: 'SUPER_ADMIN',        orgId: company.organizationId,  email: 'admin@insurance.ir' },
+   379→    { username: 'deputy1', fullName: 'معاون برنامه‌ریزی',     role: 'DEPUTY_MANAGER',     orgId: deputies[3].org.organizationId, email: 'deputy1@insurance.ir' },
+   380→    { username: 'manager1',fullName: 'مدیر فناوری اطلاعات',   role: 'MANAGEMENT_MANAGER', orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'manager1@insurance.ir' },
+   381→    { username: 'pm1',     fullName: 'مدیر پروژه دیجیتال',    role: 'PROJECT_MANAGER',   orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'pm1@insurance.ir' },
+   382→    { username: 'viewer',  fullName: 'کاربر مشاهده‌گر',       role: 'VIEWER',            orgId: mgmtOrgId('طرح و برنامه'), email: 'viewer@insurance.ir' },
+   383→  ]
+   384→
+   385→  for (const u of userDefs) {
+   386→    await db.user.upsert({
+   387→      where: { username: u.username },
+   388→      update: { fullName: u.fullName, role: u.role, organizationId: u.orgId, email: u.email },
+   389→      create: {
+   390→        username: u.username,
+   391→        fullName: u.fullName,
+   392→        role: u.role,
+   393→        organizationId: u.orgId,
+   394→        email: u.email,
+   395→        passwordHash: '$2a$10$dummy.hash.for.seed',
+   396→      },
+   397→    })
+   398→  }
+   399→
+   400→  const users = await db.user.findMany()
+   401→  const adminUser = users.find(u => u.username === 'admin')!
+   402→  const pmUser = users.find(u => u.username === 'pm1')!
+   403→
+   404→  console.log(`   ✅ ${users.length} users`)
+   405→
+   406→  // ========================================================================
+   407→  // 7. Programs
+   408→  // ========================================================================
+   409→  console.log('7  Seeding Programs...')
+   410→
+   411→  function mgmtId(name: string): number {
+   412→    return managements.find(m => m.name === name)!.org.organizationId
+   413→  }
+   414→
+   415→  interface ProgramDef {
+   416→    code: string
+   417→    name: string
+   418→    owner: string
+   419→    status: string
+   420→    progress: number
+   421→    weight: number
+   422→    startM: number
+   423→    endM: number
+   424→    goal: string
+   425→    priority: number
+   426→  }
+   427→
+   428→  const programDefs: ProgramDef[] = [
+   429→    { code: 'PRG-001', name: 'تحول دیجیتال سامانه بیمه', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 35, weight: 8.5, startM: 1, endM: 12, goal: 'دیجیتالی کردن فرآیندهای کلیدی بیمه', priority: 1 },
+   430→    { code: 'PRG-002', name: 'توسعه پورتال مشتریان', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 55, weight: 6.0, startM: 1, endM: 9, goal: 'ایجاد پورتال خودسرویس برای مشتریان', priority: 2 },
+   431→    { code: 'PRG-003', name: 'پیاده‌سازی سامانه CRM', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 20, weight: 7.0, startM: 3, endM: 12, goal: 'پیاده‌سازی سامانه مدیریت ارتباط با مشتری', priority: 2 },
+   432→    { code: 'PRG-004', name: 'بهینه‌سازی فرآیند صدور بیمه‌نامه', owner: 'بیمه های اتومبیل', status: 'IN_PROGRESS', progress: 42, weight: 5.5, startM: 1, endM: 8, goal: 'کاهش زمان صدور بیمه‌نامه از ۳ روز به ۲ ساعت', priority: 1 },
+   433→    { code: 'PRG-005', name: 'توسعه اپلیکیشن موبایل', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 60, weight: 5.0, startM: 1, endM: 7, goal: 'ارائه خدمات بیمه‌ای از طریق اپلیکیشن موبایل', priority: 3 },
+   434→    { code: 'PRG-006', name: 'سامانه مدیریت ریسک', owner: 'ریسک و اکچوئری', status: 'IN_PROGRESS', progress: 15, weight: 9.0, startM: 4, endM: 12, goal: 'سامانه یکپارچه شناسایی و مدیریت ریسک', priority: 1 },
+   435→    { code: 'PRG-007', name: 'پروژه داده‌محورسازی', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 28, weight: 7.5, startM: 2, endM: 11, goal: 'ایجاد انبار داده و داشبوردهای تحلیلی', priority: 2 },
+   436→    { code: 'PRG-008', name: 'بهبود زیرساخت شبکه', owner: 'پشتیبانی', status: 'IN_PROGRESS', progress: 45, weight: 4.0, startM: 1, endM: 6, goal: 'ارتقا و بهبود زیرساخت شبکه و سرورها', priority: 3 },
+   437→    { code: 'PRG-009', name: 'توسعه سامانه حسابداری', owner: 'امور مالی', status: 'DELAYED', progress: 30, weight: 6.5, startM: 1, endM: 10, goal: 'نوسازی سامانه حسابداری و تطبیق با استانداردهای جدید', priority: 2 },
+   438→    { code: 'PRG-010', name: 'سامانه مدیریت منابع انسانی', owner: 'منابع انسانی', status: 'IN_PROGRESS', progress: 50, weight: 4.5, startM: 1, endM: 8, goal: 'سامانه جامع مدیریت منابع انسانی و حقوق و دستمزد', priority: 3 },
+   439→    { code: 'PRG-011', name: 'پروژه امنیت سایبری', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 18, weight: 10.0, startM: 3, endM: 12, goal: 'تقویت امنیت سایبری و تطبیق با الزامات بانک مرکزی', priority: 1 },
+   440→    { code: 'PRG-012', name: 'توسعه سیستم اتوماسیون اداری', owner: 'فناوری اطلاعات', status: 'ON_HOLD', progress: 10, weight: 3.5, startM: 6, endM: 12, goal: 'اتوماسیون فرآیندهای اداری و مکاتبات', priority: 4 },
+   441→    { code: 'PRG-013', name: 'سامانه هوش تجاری BI', owner: 'فناوری اطلاعات', status: 'NOT_STARTED', progress: 0, weight: 6.0, startM: 7, endM: 12, goal: 'پیاده‌سازی داشبوردهای هوش تجاری برای تصمیم‌گیری', priority: 2 },
+   442→    { code: 'PRG-014', name: 'پروژه یکپارچه‌سازی سیستم‌ها', owner: 'فناوری اطلاعات', status: 'IN_PROGRESS', progress: 25, weight: 8.0, startM: 2, endM: 12, goal: 'یکپارچه‌سازی سیستم‌های مختلف بیمه از طریق API', priority: 1 },
+   443→    { code: 'PRG-015', name: 'سامانه مدیریت اسناد', owner: 'حقوقی و امور قراردادها', status: 'IN_PROGRESS', progress: 38, weight: 3.0, startM: 1, endM: 9, goal: 'سامانه الکترونیکی مدیریت اسناد و قراردادها', priority: 3 },
+   444→    { code: 'PRG-016', name: 'توسعه کانال فروش آنلاین', owner: 'بازاریابی و مناقصات', status: 'IN_PROGRESS', progress: 48, weight: 5.5, startM: 1, endM: 7, goal: 'ایجاد زیرساخت فروش آنلاین بیمه‌نامه', priority: 2 },
+   445→    { code: 'PRG-017', name: 'سامانه ارزیابی عملکرد سازمانی', owner: 'طرح و برنامه', status: 'COMPLETED', progress: 100, weight: 2.5, startM: 1, endM: 4, goal: 'سامانه ارزیابی عملکرد و تدوین شاخص‌ها', priority: 4 },
+   446→    { code: 'PRG-018', name: 'برنامه آموزش مستمر کارکنان', owner: 'آموزش', status: 'IN_PROGRESS', progress: 65, weight: 3.0, startM: 1, endM: 12, goal: 'برنامه جامع آموزش و ارتقای مهارت کارکنان', priority: 3 },
+   447→  ]
+   448→
+   449→  const createdPrograms: { programId: number; programCode: string; progressPercent: number; plannedStartDate: Date | null; plannedEndDate: Date | null; _def: ProgramDef }[] = []
+   450→  for (const p of programDefs) {
+   451→    const statusId = progStatusMap[p.status]
+   452→    const start = jalaliMonthStart(p.startM)
+   453→    const end = addDays(jalaliMonthStart(p.endM + 1), -1) // last day of end month
+   454→    const duration = daysBetween(start, end)
+   455→
+   456→    const program = await db.program.upsert({
+   457→      where: { programCode: p.code },
+   458→      update: {
+   459→        programName: p.name,
+   460→        ownerUnitId: mgmtId(p.owner),
+   461→        fiscalYearId: fy1405.fiscalYearId,
+   462→        statusId,
+   463→        progressPercent: p.progress,
+   464→        overallWeight: p.weight,
+   465→        plannedStartDate: start,
+   466→        plannedEndDate: end,
+   467→        plannedDurationDays: duration,
+   468→        priority: p.priority,
+   469→        goal: p.goal,
+   470→        createdBy: adminUser.userId,
+   471→      },
+   472→      create: {
+   473→        programCode: p.code,
+   474→        programName: p.name,
+   475→        ownerUnitId: mgmtId(p.owner),
+   476→        fiscalYearId: fy1405.fiscalYearId,
+   477→        statusId,
+   478→        progressPercent: p.progress,
+   479→        overallWeight: p.weight,
+   480→        plannedStartDate: start,
+   481→        plannedEndDate: end,
+   482→        plannedDurationDays: duration,
+   483→        priority: p.priority,
+   484→        goal: p.goal,
+   485→        createdBy: adminUser.userId,
+   486→      },
+   487→    })
+   488→    createdPrograms.push({ ...program, _def: p })
+   489→  }
+   490→
+   491→  console.log(`   ✅ ${createdPrograms.length} programs`)
+   492→
+   493→  // ========================================================================
+   494→  // 8. Activities (per program)
+   495→  // ========================================================================
+   496→  console.log('8  Seeding Activities...')
+   497→
+   498→  interface ActTemplate {
+   499→    name: string
+   500→    type: 'PHASE' | 'TASK' | 'MILESTONE'
+   501→    weight: number
+   502→    progress: number
+   503→    startMonth: number
+   504→    endMonth: number
+   505→    isMilestone?: boolean
+   506→    children?: ActTemplate[]
+   507→  }
+   508→
+   509→  const activityTemplatesByProgram: Record<string, ActTemplate[]> = {
+   510→    'PRG-001': [
+   511→      { name: 'فاز یک: زیرساخت و معماری', type: 'PHASE', weight: 30, progress: 60, startMonth: 1, endMonth: 4, children: [
+   512→        { name: 'طراحی معماری سیستم', type: 'TASK', weight: 10, progress: 100, startMonth: 1, endMonth: 2 },
+   513→        { name: 'راه‌اندازی زیرساخت ابری', type: 'TASK', weight: 10, progress: 80, startMonth: 2, endMonth: 3 },
+   514→        { name: 'مایلستون: آماده‌سازی زیرساخت', type: 'MILESTONE', weight: 10, progress: 60, startMonth: 4, endMonth: 4, isMilestone: true },
+   515→      ]},
+   516→      { name: 'فاز دو: توسعه ماژول‌ها', type: 'PHASE', weight: 40, progress: 25, startMonth: 4, endMonth: 9, children: [
+   517→        { name: 'توسعه ماژول صدور آنلاین', type: 'TASK', weight: 15, progress: 40, startMonth: 4, endMonth: 6 },
+   518→        { name: 'توسعه ماژول پرداخت', type: 'TASK', weight: 15, progress: 20, startMonth: 5, endMonth: 8 },
+   519→        { name: 'توسعه ماژول گزارش‌گیری', type: 'TASK', weight: 10, progress: 10, startMonth: 7, endMonth: 9 },
+   520→      ]},
+   521→      { name: 'فاز سه: تست و استقرار', type: 'PHASE', weight: 30, progress: 0, startMonth: 9, endMonth: 12, children: [
+   522→        { name: 'تست یکپارچگی', type: 'TASK', weight: 15, progress: 0, startMonth: 9, endMonth: 10 },
+   523→        { name: 'آموزش کاربران', type: 'TASK', weight: 5, progress: 0, startMonth: 10, endMonth: 11 },
+   524→        { name: 'مایلستون: بهره‌برداری', type: 'MILESTONE', weight: 10, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   525→      ]},
+   526→    ],
+   527→    'PRG-002': [
+   528→      { name: 'تحلیل نیازمندی‌ها', type: 'PHASE', weight: 15, progress: 100, startMonth: 1, endMonth: 2, children: [
+   529→        { name: 'جمع‌آوری نیازمندی‌ها', type: 'TASK', weight: 8, progress: 100, startMonth: 1, endMonth: 1 },
+   530→        { name: 'تدوین سند نیازمندی', type: 'TASK', weight: 7, progress: 100, startMonth: 1, endMonth: 2 },
+   531→      ]},
+   532→      { name: 'طراحی و توسعه', type: 'PHASE', weight: 50, progress: 65, startMonth: 2, endMonth: 6, children: [
+   533→        { name: 'طراحی رابط کاربری', type: 'TASK', weight: 15, progress: 100, startMonth: 2, endMonth: 3 },
+   534→        { name: 'توسعه فرانت‌اند', type: 'TASK', weight: 20, progress: 70, startMonth: 3, endMonth: 5 },
+   535→        { name: 'توسعه بک‌اند', type: 'TASK', weight: 15, progress: 50, startMonth: 3, endMonth: 6 },
+   536→      ]},
+   537→      { name: 'تست و رهاسازی', type: 'PHASE', weight: 35, progress: 20, startMonth: 6, endMonth: 9, children: [
+   538→        { name: 'تست عملکردی', type: 'TASK', weight: 15, progress: 30, startMonth: 6, endMonth: 7 },
+   539→        { name: 'تست امنیتی', type: 'TASK', weight: 10, progress: 10, startMonth: 7, endMonth: 8 },
+   540→        { name: 'مایلستون: رهاسازی نسخه اول', type: 'MILESTONE', weight: 10, progress: 0, startMonth: 9, endMonth: 9, isMilestone: true },
+   541→      ]},
+   542→    ],
+   543→    'PRG-003': [
+   544→      { name: 'انتخاب و ارزیابی نرم‌افزار CRM', type: 'PHASE', weight: 20, progress: 80, startMonth: 3, endMonth: 4, children: [
+   545→        { name: 'ارزیابی گزینه‌ها', type: 'TASK', weight: 10, progress: 100, startMonth: 3, endMonth: 3 },
+   546→        { name: 'انتخاب نهایی', type: 'TASK', weight: 10, progress: 60, startMonth: 4, endMonth: 4 },
+   547→      ]},
+   548→      { name: 'پیاده‌سازی و سفارشی‌سازی', type: 'PHASE', weight: 50, progress: 10, startMonth: 5, endMonth: 10, children: [
+   549→        { name: 'نصب و راه‌اندازی', type: 'TASK', weight: 15, progress: 20, startMonth: 5, endMonth: 6 },
+   550→        { name: 'سفارشی‌سازی فرآیندها', type: 'TASK', weight: 20, progress: 5, startMonth: 6, endMonth: 9 },
+   551→        { name: 'یکپارچه‌سازی با سیستم‌های موجود', type: 'TASK', weight: 15, progress: 0, startMonth: 8, endMonth: 10 },
+   552→      ]},
+   553→      { name: 'آموزش و استقرار', type: 'PHASE', weight: 30, progress: 0, startMonth: 10, endMonth: 12, children: [
+   554→        { name: 'آموزش کاربران کلیدی', type: 'TASK', weight: 15, progress: 0, startMonth: 10, endMonth: 11 },
+   555→        { name: 'مایلستون: بهره‌برداری کامل', type: 'MILESTONE', weight: 15, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   556→      ]},
+   557→    ],
+   558→    'PRG-004': [
+   559→      { name: 'تحلیل فرآیند فعلی', type: 'TASK', weight: 15, progress: 100, startMonth: 1, endMonth: 2 },
+   560→      { name: 'بازطراحی فرآیند', type: 'TASK', weight: 20, progress: 80, startMonth: 2, endMonth: 4 },
+   561→      { name: 'توسعه سامانه جدید', type: 'TASK', weight: 35, progress: 40, startMonth: 3, endMonth: 7 },
+   562→      { name: 'مایلستون: آغاز آزمایشی', type: 'MILESTONE', weight: 15, progress: 20, startMonth: 6, endMonth: 6, isMilestone: true },
+   563→      { name: 'استقرار و آموزش', type: 'TASK', weight: 15, progress: 0, startMonth: 7, endMonth: 8 },
+   564→    ],
+   565→    'PRG-005': [
+   566→      { name: 'طراحی UX/UI', type: 'PHASE', weight: 20, progress: 100, startMonth: 1, endMonth: 2, children: [
+   567→        { name: 'طراحی وایرفریم', type: 'TASK', weight: 10, progress: 100, startMonth: 1, endMonth: 1 },
+   568→        { name: 'طراحی نهایی رابط کاربری', type: 'TASK', weight: 10, progress: 100, startMonth: 2, endMonth: 2 },
+   569→      ]},
+   570→      { name: 'توسعه اپلیکیشن', type: 'PHASE', weight: 50, progress: 70, startMonth: 2, endMonth: 5, children: [
+   571→        { name: 'توسعه اندروید', type: 'TASK', weight: 20, progress: 80, startMonth: 2, endMonth: 4 },
+   572→        { name: 'توسعه iOS', type: 'TASK', weight: 20, progress: 65, startMonth: 3, endMonth: 5 },
+   573→        { name: 'توسعه API موبایل', type: 'TASK', weight: 10, progress: 90, startMonth: 2, endMonth: 4 },
+   574→      ]},
+   575→      { name: 'مایلستون: انتشار نسخه اول', type: 'MILESTONE', weight: 30, progress: 50, startMonth: 6, endMonth: 7, isMilestone: true },
+   576→    ],
+   577→    'PRG-006': [
+   578→      { name: 'شناسایی ریسک‌ها', type: 'TASK', weight: 20, progress: 30, startMonth: 4, endMonth: 6 },
+   579→      { name: 'توسعه مدل ارزیابی', type: 'TASK', weight: 30, progress: 10, startMonth: 6, endMonth: 9 },
+   580→      { name: 'پیاده‌سازی سامانه', type: 'TASK', weight: 30, progress: 5, startMonth: 8, endMonth: 11 },
+   581→      { name: 'مایلستون: بهره‌برداری', type: 'MILESTONE', weight: 20, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   582→    ],
+   583→    'PRG-007': [
+   584→      { name: 'طراحی انبار داده', type: 'TASK', weight: 25, progress: 40, startMonth: 2, endMonth: 5 },
+   585→      { name: 'ETL و پاکسازی داده', type: 'TASK', weight: 25, progress: 20, startMonth: 4, endMonth: 8 },
+   586→      { name: 'ساخت داشبوردها', type: 'TASK', weight: 25, progress: 10, startMonth: 7, endMonth: 10 },
+   587→      { name: 'مایلستون: تحویل داشبوردها', type: 'MILESTONE', weight: 25, progress: 0, startMonth: 11, endMonth: 11, isMilestone: true },
+   588→    ],
+   589→    'PRG-008': [
+   590→      { name: 'ارزیابی زیرساخت فعلی', type: 'TASK', weight: 15, progress: 100, startMonth: 1, endMonth: 1 },
+   591→      { name: 'ارتقا سرورها', type: 'TASK', weight: 30, progress: 60, startMonth: 2, endMonth: 4 },
+   592→      { name: 'بهبود شبکه', type: 'TASK', weight: 30, progress: 50, startMonth: 3, endMonth: 5 },
+   593→      { name: 'مایلستون: تکمیل ارتقا', type: 'MILESTONE', weight: 25, progress: 20, startMonth: 6, endMonth: 6, isMilestone: true },
+   594→    ],
+   595→    'PRG-009': [
+   596→      { name: 'تحلیل نیازمندی‌های حسابداری', type: 'TASK', weight: 15, progress: 80, startMonth: 1, endMonth: 2 },
+   597→      { name: 'انتخاب نرم‌افزار', type: 'TASK', weight: 15, progress: 60, startMonth: 2, endMonth: 3 },
+   598→      { name: 'پیاده‌سازی', type: 'TASK', weight: 35, progress: 15, startMonth: 4, endMonth: 8 },
+   599→      { name: 'تست و مهاجرت داده', type: 'TASK', weight: 35, progress: 0, startMonth: 8, endMonth: 10 },
+   600→    ],
+   601→    'PRG-010': [
+   602→      { name: 'تحلیل و طراحی', type: 'PHASE', weight: 20, progress: 100, startMonth: 1, endMonth: 2, children: [
+   603→        { name: 'جمع‌آوری نیازمندی‌ها', type: 'TASK', weight: 10, progress: 100, startMonth: 1, endMonth: 1 },
+   604→        { name: 'طراحی سامانه', type: 'TASK', weight: 10, progress: 100, startMonth: 2, endMonth: 2 },
+   605→      ]},
+   606→      { name: 'توسعه و پیاده‌سازی', type: 'PHASE', weight: 50, progress: 50, startMonth: 3, endMonth: 6, children: [
+   607→        { name: 'ماژول حقوق و دستمزد', type: 'TASK', weight: 20, progress: 70, startMonth: 3, endMonth: 5 },
+   608→        { name: 'ماژول جذب و استخدام', type: 'TASK', weight: 15, progress: 40, startMonth: 4, endMonth: 6 },
+   609→        { name: 'ماژول ارزیابی عملکرد', type: 'TASK', weight: 15, progress: 30, startMonth: 5, endMonth: 6 },
+   610→      ]},
+   611→      { name: 'مایلستون: بهره‌برداری', type: 'MILESTONE', weight: 30, progress: 10, startMonth: 7, endMonth: 8, isMilestone: true },
+   612→    ],
+   613→    'PRG-011': [
+   614→      { name: 'ارزیابی امنیت فعلی', type: 'TASK', weight: 15, progress: 40, startMonth: 3, endMonth: 4 },
+   615→      { name: 'تدوین خط‌مشی امنیت', type: 'TASK', weight: 15, progress: 20, startMonth: 4, endMonth: 5 },
+   616→      { name: 'پیاده‌سازی راهکارهای امنیتی', type: 'TASK', weight: 35, progress: 5, startMonth: 5, endMonth: 9 },
+   617→      { name: 'تست نفوذ و پنتست', type: 'TASK', weight: 20, progress: 0, startMonth: 9, endMonth: 10 },
+   618→      { name: 'مایلستون: تایید بانک مرکزی', type: 'MILESTONE', weight: 15, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   619→    ],
+   620→    'PRG-012': [
+   621→      { name: 'تحلیل فرآیندهای اداری', type: 'TASK', weight: 25, progress: 30, startMonth: 6, endMonth: 7 },
+   622→      { name: 'توسعه سامانه اتوماسیون', type: 'TASK', weight: 40, progress: 5, startMonth: 7, endMonth: 10 },
+   623→      { name: 'آموزش و استقرار', type: 'TASK', weight: 35, progress: 0, startMonth: 10, endMonth: 12 },
+   624→    ],
+   625→    'PRG-013': [
+   626→      { name: 'تحلیل نیازمندی‌های BI', type: 'TASK', weight: 20, progress: 0, startMonth: 7, endMonth: 8 },
+   627→      { name: 'طراحی داشبوردها', type: 'TASK', weight: 30, progress: 0, startMonth: 8, endMonth: 10 },
+   628→      { name: 'توسعه و تست', type: 'TASK', weight: 30, progress: 0, startMonth: 10, endMonth: 11 },
+   629→      { name: 'مایلستون: تحویل', type: 'MILESTONE', weight: 20, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   630→    ],
+   631→    'PRG-014': [
+   632→      { name: 'طراحی معماری یکپارچه', type: 'TASK', weight: 20, progress: 50, startMonth: 2, endMonth: 4 },
+   633→      { name: 'توسعه API Gateway', type: 'TASK', weight: 25, progress: 30, startMonth: 3, endMonth: 6 },
+   634→      { name: 'یکپارچه‌سازی با هسته بیمه', type: 'TASK', weight: 25, progress: 15, startMonth: 5, endMonth: 9 },
+   635→      { name: 'یکپارچه‌سازی با سامانه مالی', type: 'TASK', weight: 15, progress: 5, startMonth: 7, endMonth: 10 },
+   636→      { name: 'مایلستون: یکپارچگی کامل', type: 'MILESTONE', weight: 15, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   637→    ],
+   638→    'PRG-015': [
+   639→      { name: 'تحلیل و انتخاب نرم‌افزار', type: 'TASK', weight: 20, progress: 80, startMonth: 1, endMonth: 2 },
+   640→      { name: 'پیاده‌سازی و سفارشی‌سازی', type: 'TASK', weight: 40, progress: 40, startMonth: 3, endMonth: 6 },
+   641→      { name: 'مهاجرت اسناد موجود', type: 'TASK', weight: 20, progress: 15, startMonth: 5, endMonth: 7 },
+   642→      { name: 'آموزش و استقرار', type: 'TASK', weight: 20, progress: 0, startMonth: 7, endMonth: 9 },
+   643→    ],
+   644→    'PRG-016': [
+   645→      { name: 'طراحی معماری فروش آنلاین', type: 'TASK', weight: 20, progress: 90, startMonth: 1, endMonth: 2 },
+   646→      { name: 'توسعه درگاه پرداخت', type: 'TASK', weight: 25, progress: 70, startMonth: 2, endMonth: 4 },
+   647→      { name: 'توسعه رابط کاربری فروش', type: 'TASK', weight: 25, progress: 50, startMonth: 3, endMonth: 5 },
+   648→      { name: 'مایلستون: آغاز فروش آنلاین', type: 'MILESTONE', weight: 30, progress: 10, startMonth: 6, endMonth: 7, isMilestone: true },
+   649→    ],
+   650→    'PRG-017': [
+   651→      { name: 'تدوین شاخص‌های عملکرد', type: 'TASK', weight: 30, progress: 100, startMonth: 1, endMonth: 2 },
+   652→      { name: 'توسعه سامانه ارزیابی', type: 'TASK', weight: 40, progress: 100, startMonth: 2, endMonth: 3 },
+   653→      { name: 'مایلستون: تکمیل پروژه', type: 'MILESTONE', weight: 30, progress: 100, startMonth: 4, endMonth: 4, isMilestone: true },
+   654→    ],
+   655→    'PRG-018': [
+   656→      { name: 'تدوین سند آموزشی', type: 'PHASE', weight: 30, progress: 80, startMonth: 1, endMonth: 3, children: [
+   657→        { name: 'طراحی دوره‌ها', type: 'TASK', weight: 15, progress: 100, startMonth: 1, endMonth: 2 },
+   658→        { name: 'تولید محتوای آموزشی', type: 'TASK', weight: 15, progress: 70, startMonth: 2, endMonth: 3 },
+   659→      ]},
+   660→      { name: 'اجرای دوره‌ها', type: 'PHASE', weight: 40, progress: 60, startMonth: 3, endMonth: 10, children: [
+   661→        { name: 'دوره‌های فنی', type: 'TASK', weight: 20, progress: 75, startMonth: 3, endMonth: 8 },
+   662→        { name: 'دوره‌های مدیریتی', type: 'TASK', weight: 20, progress: 50, startMonth: 4, endMonth: 10 },
+   663→      ]},
+   664→      { name: 'ارزیابی اثربخشی', type: 'PHASE', weight: 30, progress: 30, startMonth: 6, endMonth: 12, children: [
+   665→        { name: 'جمع‌آوری بازخورد', type: 'TASK', weight: 15, progress: 40, startMonth: 6, endMonth: 9 },
+   666→        { name: 'مایلستون: گزارش نهایی', type: 'MILESTONE', weight: 15, progress: 0, startMonth: 12, endMonth: 12, isMilestone: true },
+   667→      ]},
+   668→    ],
+   669→  }
+   670→
+   671→  let totalActivities = 0
+   672→  const allActivities: { activityId: number; programId: number; parentActivityId: number | null; sequenceNo: number | null; plannedStartDate: Date | null; plannedEndDate: Date | null; progressPercent: number }[] = []
+   673→
+   674→  for (const prog of createdPrograms) {
+   675→    const templates = activityTemplatesByProgram[prog.programCode]
+   676→    if (!templates) continue
+   677→
+   678→    let seqNo = 1
+   679→    // Delete existing activities for this program (for idempotency)
+   680→    await db.activity.deleteMany({ where: { programId: prog.programId } })
+   681→
+   682→    for (const tmpl of templates) {
+   683→      const start = jalaliDate(tmpl.startMonth, 1)
+   684→      const lastDay = tmpl.endMonth <= 6 ? 31 : 30
+   685→      const end = jalaliDate(tmpl.endMonth, lastDay)
+   686→      const dur = daysBetween(start, end)
+   687→      const actStatusCode = tmpl.progress === 100 ? 'COMPLETED' : tmpl.progress > 0 ? 'IN_PROGRESS' : 'NOT_STARTED'
+   688→
+   689→      const activity = await db.activity.create({
+   690→        data: {
+   691→          programId: prog.programId,
+   692→          activityCode: `${prog.programCode}-A${String(seqNo).padStart(2, '0')}`,
+   693→          activityName: tmpl.name,
+   694→          activityType: tmpl.type,
+   695→          sequenceNo: seqNo,
+   696→          weight: tmpl.weight,
+   697→          weightIsPercent: true,
+   698→          plannedStartDate: start,
+   699→          plannedEndDate: end,
+   700→          durationDays: dur,
+   701→          progressPercent: tmpl.progress,
+   702→          statusId: actStatusMap[actStatusCode],
+   703→          isMilestone: tmpl.isMilestone ?? false,
+   704→          createdBy: adminUser.userId,
+   705→        },
+   706→      })
+   707→      allActivities.push(activity)
+   708→      totalActivities++
+   709→      seqNo++
+   710→
+   711→      // Create children
+   712→      if (tmpl.children) {
+   713→        for (const child of tmpl.children) {
+   714→          const cStart = jalaliDate(child.startMonth, 1)
+   715→          const cLastDay = child.endMonth <= 6 ? 31 : 30
+   716→          const cEnd = jalaliDate(child.endMonth, cLastDay)
+   717→          const cDur = daysBetween(cStart, cEnd)
+   718→          const cStatusCode = child.progress === 100 ? 'COMPLETED' : child.progress > 0 ? 'IN_PROGRESS' : 'NOT_STARTED'
+   719→
+   720→          const childAct = await db.activity.create({
+   721→            data: {
+   722→              programId: prog.programId,
+   723→              parentActivityId: activity.activityId,
+   724→              activityCode: `${prog.programCode}-A${String(seqNo).padStart(2, '0')}`,
+   725→              activityName: child.name,
+   726→              activityType: child.type,
+   727→              sequenceNo: seqNo,
+   728→              weight: child.weight,
+   729→              weightIsPercent: true,
+   730→              plannedStartDate: cStart,
+   731→              plannedEndDate: cEnd,
+   732→              durationDays: cDur,
+   733→              progressPercent: child.progress,
+   734→              statusId: actStatusMap[cStatusCode],
+   735→              isMilestone: child.isMilestone ?? false,
+   736→              createdBy: adminUser.userId,
+   737→            },
+   738→          })
+   739→          allActivities.push(childAct)
+   740→          totalActivities++
+   741→          seqNo++
+   742→        }
+   743→      }
+   744→    }
+   745→  }
+   746→
+   747→  console.log(`   ✅ ${totalActivities} activities`)
+   748→
+   749→  // ========================================================================
+   750→  // 9. ActivityTiming
+   751→  // ========================================================================
+   752→  console.log('9  Seeding ActivityTiming...')
+   753→
+   754→  let timingCount = 0
+   755→  for (const act of allActivities) {
+   756→    if (!act.plannedStartDate || !act.plannedEndDate) continue
+   757→
+   758→    const startMs = act.plannedStartDate.getTime()
+   759→    const endMs = act.plannedEndDate.getTime()
+   760→
+   761→    for (let m = 1; m <= 12; m++) {
+   762→      const monthStart = jalaliMonthStart(m)
+   763→      const nextMonthStart = jalaliMonthStart(m + 1)
+   764→      if (startMs < nextMonthStart.getTime() && endMs >= monthStart.getTime()) {
+   765→        try {
+   766→          await db.activityTiming.upsert({
+   767→            where: {
+   768→              activityId_fiscalYearId_periodMonth: {
+   769→                activityId: act.activityId,
+   770→                fiscalYearId: fy1405.fiscalYearId,
+   771→                periodMonth: m,
+   772→              },
+   773→            },
+   774→            update: { planned: true },
+   775→            create: {
+   776→              activityId: act.activityId,
+   777→              fiscalYearId: fy1405.fiscalYearId,
+   778→              periodMonth: m,
+   779→              planned: true,
+   780→              actual: act.progressPercent === 100,
+   781→            },
+   782→          })
+   783→          timingCount++
+   784→        } catch (_e) {
+   785→          // skip
+   786→        }
+   787→      }
+   788→    }
+   789→  }
+   790→
+   791→  console.log(`   ✅ ${timingCount} activity timing records`)
+   792→
+   793→  // ========================================================================
+   794→  // 10. ActivityDependency
+   795→  // ========================================================================
+   796→  console.log('10 Seeding ActivityDependency...')
+   797→
+   798→  let depCount = 0
+   799→  // Group activities by program
+   800→  const actsByProgram = new Map<number, typeof allActivities>()
+   801→  for (const act of allActivities) {
+   802→    if (!actsByProgram.has(act.programId)) actsByProgram.set(act.programId, [])
+   803→    actsByProgram.get(act.programId)!.push(act)
+   804→  }
+   805→
+   806→  // Delete existing dependencies for idempotency
+   807→  await db.activityDependency.deleteMany({})
+   808→
+   809→  for (const [progId, acts] of actsByProgram) {
+   810→    // Create FS dependencies between sequential top-level activities
+   811→    const topLevel = acts
+   812→      .filter(a => a.parentActivityId === null)
+   813→      .sort((a, b) => (a.sequenceNo || 0) - (b.sequenceNo || 0))
+   814→    for (let i = 0; i < topLevel.length - 1; i++) {
+   815→      const pred = topLevel[i]
+   816→      const succ = topLevel[i + 1]
+   817→      await db.activityDependency.create({
+   818→        data: {
+   819→          predecessorActivityId: pred.activityId,
+   820→          successorActivityId: succ.activityId,
+   821→          dependencyType: 'FS',
+   822→          lagDays: 0,
+   823→          source: 'MANUAL',
+   824→        },
+   825→      })
+   826→      depCount++
+   827→    }
+   828→  }
+   829→
+   830→  console.log(`   ✅ ${depCount} activity dependencies`)
+   831→
+   832→  // ========================================================================
+   833→  // 11. ProgramUnit
+   834→  // ========================================================================
+   835→  console.log('11 Seeding ProgramUnit...')
+   836→
+   837→  // Delete existing for idempotency
+   838→  await db.programUnit.deleteMany({})
+   839→
+   840→  let puCount = 0
+   841→  const programUnitDefs: [string, string, string, number][] = [
+   842→    ['PRG-001', 'فناوری اطلاعات', 'OWNER', 60],
+   843→    ['PRG-001', 'امور مشتریان', 'COLLABORATOR', 20],
+   844→    ['PRG-001', 'بازاریابی و مناقصات', 'COLLABORATOR', 20],
+   845→    ['PRG-002', 'فناوری اطلاعات', 'OWNER', 50],
+   846→    ['PRG-002', 'امور مشتریان', 'COLLABORATOR', 30],
+   847→    ['PRG-002', 'بیمه های اتومبیل', 'COLLABORATOR', 20],
+   848→    ['PRG-003', 'فناوری اطلاعات', 'OWNER', 40],
+   849→    ['PRG-003', 'امور مشتریان', 'COLLABORATOR', 30],
+   850→    ['PRG-003', 'بازاریابی و مناقصات', 'COLLABORATOR', 30],
+   851→    ['PRG-004', 'بیمه های اتومبیل', 'OWNER', 50],
+   852→    ['PRG-004', 'فناوری اطلاعات', 'COLLABORATOR', 30],
+   853→    ['PRG-004', 'امور مالی', 'COLLABORATOR', 20],
+   854→    ['PRG-005', 'فناوری اطلاعات', 'OWNER', 60],
+   855→    ['PRG-005', 'امور مشتریان', 'COLLABORATOR', 40],
+   856→    ['PRG-006', 'ریسک و اکچوئری', 'OWNER', 50],
+   857→    ['PRG-006', 'فناوری اطلاعات', 'COLLABORATOR', 30],
+   858→    ['PRG-006', 'امور مالی', 'COLLABORATOR', 20],
+   859→    ['PRG-007', 'فناوری اطلاعات', 'OWNER', 60],
+   860→    ['PRG-007', 'طرح و برنامه', 'COLLABORATOR', 20],
+   861→    ['PRG-007', 'امور مالی', 'COLLABORATOR', 20],
+   862→    ['PRG-011', 'فناوری اطلاعات', 'OWNER', 50],
+   863→    ['PRG-011', 'حراست', 'COLLABORATOR', 30],
+   864→    ['PRG-011', 'حسابرسی داخلی', 'SUPERVISOR', 20],
+   865→    ['PRG-014', 'فناوری اطلاعات', 'OWNER', 40],
+   866→    ['PRG-014', 'امور مالی', 'COLLABORATOR', 20],
+   867→    ['PRG-014', 'امور مشتریان', 'COLLABORATOR', 20],
+   868→    ['PRG-014', 'بیمه های اتومبیل', 'COLLABORATOR', 20],
+   869→    ['PRG-016', 'بازاریابی و مناقصات', 'OWNER', 40],
+   870→    ['PRG-016', 'فناوری اطلاعات', 'COLLABORATOR', 30],
+   871→    ['PRG-016', 'امور مالی', 'COLLABORATOR', 30],
+   872→  ]
+   873→
+   874→  for (const [progCode, unitName, roleType, pct] of programUnitDefs) {
+   875→    const prog = createdPrograms.find(p => p.programCode === progCode)
+   876→    const unit = managements.find(m => m.name === unitName)?.org
+   877→    if (!prog || !unit) continue
+   878→    try {
+   879→      await db.programUnit.create({
+   880→        data: {
+   881→          programId: prog.programId,
+   882→          unitId: unit.organizationId,
+   883→          roleType,
+   884→          isPrimary: roleType === 'OWNER',
+   885→          participationPercent: pct,
+   886→        },
+   887→      })
+   888→      puCount++
+   889→    } catch (_e) {
+   890→      // skip
+   891→    }
+   892→  }
+   893→
+   894→  console.log(`   ✅ ${puCount} program-unit associations`)
+   895→
+   896→  // ========================================================================
+   897→  // 12. ProgressHistory (S-curve data)
+   898→  // ========================================================================
+   899→  console.log('12 Seeding ProgressHistory...')
+   900→
+   901→  // Delete existing for idempotency
+   902→  await db.progressHistory.deleteMany({})
+   903→
+   904→  let phCount = 0
+   905→  const now = new Date()
+   906→
+   907→  for (const prog of createdPrograms) {
+   908→    if (prog.progressPercent === 0 && prog._def.status === 'NOT_STARTED') continue
+   909→
+   910→    const start = prog.plannedStartDate
+   911→    const end = prog.plannedEndDate
+   912→    if (!start || !end) continue
+   913→
+   914→    const totalDays = daysBetween(start, end)
+   915→    const numPoints = 6
+   916→    const currentProgress = prog.progressPercent
+   917→
+   918→    for (let i = 1; i <= numPoints; i++) {
+   919→      const dayOffset = Math.round((totalDays / numPoints) * i)
+   920→      const reportDate = addDays(start, Math.min(dayOffset, totalDays))
+   921→
+   922→      // Don't create future report dates
+   923→      if (reportDate > now) break
+   924→
+   925→      // S-curve: planned follows a sigmoid, actual slightly lags
+   926→      const t = i / numPoints
+   927→      const planned = Math.round(100 / (1 + Math.exp(-10 * (t - 0.5))))
+   928→      const lag = Math.max(0, Math.round(5 * Math.sin(Math.PI * t) + 3 * t))
+   929→      const actual = Math.min(100, Math.max(0, planned - lag))
+   930→      const cappedActual = Math.min(actual, currentProgress)
+   931→
+   932→      await db.progressHistory.create({
+   933→        data: {
+   934→          programId: prog.programId,
+   935→          reportDate,
+   936→          plannedProgressPercent: planned,
+   937→          actualProgressPercent: cappedActual,
+   938→          recordedBy: pmUser.userId,
+   939→          comment: `گزارش پیشرفت دوره ${i}`,
+   940→        },
+   941→      })
+   942→      phCount++
+   943→    }
+   944→  }
+   945→
+   946→  console.log(`   ✅ ${phCount} progress history records`)
+   947→
+   948→  // ========================================================================
+   949→  // 13. Notifications
+   950→  // ========================================================================
+   951→  console.log('13 Seeding Notifications...')
+   952→
+   953→  // Delete existing for idempotency
+   954→  await db.notification.deleteMany({})
+   955→
+   956→  const notificationDefs = [
+   957→    { userId: adminUser.userId, title: 'پروژه جدید ثبت شد', message: 'برنامه تحول دیجیتال سامانه بیمه با موفقیت ثبت شد.', type: 'SUCCESS' as const, entityType: 'PROGRAM' as const },
+   958→    { userId: pmUser.userId, title: 'تأخیر در برنامه', message: 'برنامه توسعه سامانه حسابداری با تأخیر مواجه شده است. لطفاً بررسی کنید.', type: 'WARNING' as const, entityType: 'PROGRAM' as const },
+   959→    { userId: adminUser.userId, title: 'تکمیل برنامه', message: 'برنامه سامانه ارزیابی عملکرد سازمانی تکمیل شد.', type: 'SUCCESS' as const, entityType: 'PROGRAM' as const },
+   960→    { userId: pmUser.userId, title: 'فعالیت به‌روزرسانی شد', message: 'وضعیت فعالیت "طراحی معماری سیستم" به تکمیل شده تغییر کرد.', type: 'INFO' as const, entityType: 'ACTIVITY' as const },
+   961→    { userId: adminUser.userId, title: 'گزارش پیشرفت', message: 'گزارش پیشرفت ماهانه آماده بررسی است880', type: 'INFO' as const },
+   962→  ]
+   963→
+   964→  for (const n of notificationDefs) {
+   965→    await db.notification.create({
+   966→      data: {
+   967→        userId: n.userId,
+   968→        title: n.title,
+   969→        message: n.message,
+   970→        type: n.type,
+   971→        entityType: n.entityType,
+   972→        entityId: n.entityType === 'PROGRAM' ? createdPrograms[0]?.programId : allActivities[0]?.activityId,
+   973→        isRead: false,
+   974→      },
+   975→    })
+   976→  }
+   977→
+   978→  const notifCount = await db.notification.count()
+   979→  console.log(`   ✅ ${notifCount} notifications`)
+   980→
+   981→  // ========================================================================
+   982→  // Summary
+   983→  // ========================================================================
+   984→  console.log('\n' + '='.repeat(60))
+   985→  console.log('SEED SUMMARY')
+   986→  console.log('='.repeat(60))
+   987→
+   988→  const counts = {
+   989→    StatusDictionary: await db.statusDictionary.count(),
+   990→    FiscalYear: await db.fiscalYear.count(),
+   991→    MeasurementPeriod: await db.measurementPeriod.count(),
+   992→    Organization: await db.organization.count(),
+   993→    OrganizationAlias: await db.organizationAlias.count(),
+   994→    DictionaryTerm: await db.dictionaryTerm.count(),
+   995→    User: await db.user.count(),
+   996→    Program: await db.program.count(),
+   997→    Activity: await db.activity.count(),
+   998→    ActivityTiming: await db.activityTiming.count(),
+   999→    ActivityDependency: await db.activityDependency.count(),
+  1000→    ProgramUnit: await db.programUnit.count(),
+  1001→    ProgressHistory: await db.progressHistory.count(),
+  1002→    Notification: await db.notification.count(),
+  1003→  }
+  1004→
+  1005→  for (const [entity, count] of Object.entries(counts)) {
+  1006→    console.log(`   ${entity}: ${count}`)
+  1007→  }
+  1008→
+  1009→  console.log('\n✅ Seeding complete!')
+  1010→}
+  1011→
+  1012→main()
+  1013→  .catch((e) => {
+  1014→    console.error('❌ Seed failed:', e)
+  1015→    process.exit(1)
+  1016→  })
+  1017→  .finally(async () => {
+  1018→    await db.$disconnect()
+  1019→  })
+  1020→

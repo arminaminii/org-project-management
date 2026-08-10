@@ -9,7 +9,7 @@ import {
   BookOpen, Settings, ChevronLeft, ChevronRight,
   Bell, Search, Menu, X, Home, TrendingUp,
   Calendar, AlertTriangle, CheckCircle2, Clock,
-  ArrowLeft, Filter
+  ArrowLeft, Filter, LogOut, FileSpreadsheet, Layers
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,6 +17,13 @@ import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
+import { useAuthStore } from '@/lib/auth-store'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   CommandDialog,
   CommandInput,
@@ -31,6 +38,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { GlobalFilter } from '@/components/global-filter'
+import NotificationPanel from '@/components/notification-panel'
 
 // ============================================================================
 // Navigation Items
@@ -46,6 +55,8 @@ const navItems: { icon: React.ElementType; label: string; view: ViewType; sectio
   { icon: Calendar, label: 'Milestones', view: 'milestones', section: 'تحلیلی' },
   { icon: BarChart3, label: 'گزارش‌ها', view: 'reports', section: 'تحلیلی' },
   { icon: Gauge, label: 'داشبورد عملکرد', view: 'performance', section: 'تحلیلی' },
+  { icon: FileSpreadsheet, label: 'ورود و خروج Excel', view: 'import-export', section: 'تنظیمات' },
+  { icon: Layers, label: 'معماری سیستم', view: 'architecture', section: 'تنظیمات' },
   { icon: BookOpen, label: 'Dictionary', view: 'dictionary', section: 'تنظیمات' },
   { icon: Settings, label: 'تنظیمات', view: 'settings', section: 'تنظیمات' },
 ]
@@ -128,7 +139,9 @@ function Sidebar() {
 // ============================================================================
 function Header() {
   const { currentView, breadcrumb } = useAppStore()
+  const { user, clearUser } = useAuthStore()
   const [commandOpen, setCommandOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
 
   const { data: notifData } = useQuery({
@@ -143,6 +156,11 @@ function Header() {
     enabled: searchQuery.length >= 2,
   })
 
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' })
+    clearUser()
+  }
+
   const viewLabels: Record<ViewType, string> = {
     'dashboard': 'داشبورد',
     'programs': 'برنامه‌ها و پروژه‌ها',
@@ -156,14 +174,17 @@ function Header() {
     'reports': 'گزارش‌ها',
     'performance': 'داشبورد عملکرد',
     'dictionary': 'Dictionary',
+    'import-export': 'ورود و خروج Excel',
     'users': 'مدیریت کاربران',
     'settings': 'تنظیمات',
+    'architecture': 'معماری سیستم',
     'project-detail': 'جزئیات پروژه',
     'deputy-detail': 'داشبورد معاونت',
     'management-detail': 'داشبورد مدیریت',
   }
 
   return (
+    <>
     <header className="h-16 bg-card border-b border-border flex items-center justify-between px-6">
       <div className="flex items-center gap-4">
         <h1 className="text-lg font-bold">{viewLabels[currentView] || 'داشبورد'}</h1>
@@ -188,21 +209,47 @@ function Header() {
         </Button>
 
         {/* Notifications */}
-        <Button variant="ghost" size="icon" className="relative">
-          <Bell className="w-5 h-5" />
-          {unreadCount > 0 && (
-            <Badge className="absolute -top-1 -left-1 h-5 w-5 p-0 flex items-center justify-center text-[10px] bg-destructive text-destructive-foreground">
-              {unreadCount}
-            </Badge>
-          )}
-        </Button>
+        <Sheet open={notifOpen} onOpenChange={setNotifOpen}>
+          <SheetTrigger asChild>
+            <Button variant="ghost" size="icon" className="relative">
+              <Bell className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <Badge className="absolute -top-1 -left-1 h-5 w-5 p-0 flex items-center justify-center text-[10px] bg-destructive text-destructive-foreground">
+                  {unreadCount}
+                </Badge>
+              )}
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="w-[400px] p-0">
+            <NotificationPanel />
+          </SheetContent>
+        </Sheet>
 
         {/* User */}
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-            <span className="text-sm font-medium">مدیر</span>
-          </div>
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" className="flex items-center gap-2 px-2">
+              <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
+                <span className="text-sm font-medium">
+                  {user?.fullName?.charAt(0) || user?.username?.charAt(0) || '؟'}
+                </span>
+              </div>
+              <span className="hidden sm:inline text-sm">
+                {user?.fullName || user?.username || 'مدیر'}
+              </span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <div className="px-2 py-1.5 text-xs text-muted-foreground">
+              {user?.role || 'VIEWER'}
+            </div>
+            <Separator />
+            <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive cursor-pointer">
+              <LogOut className="w-4 h-4 ml-2" />
+              خروج از سیستم
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* Command Palette */}
@@ -231,6 +278,8 @@ function Header() {
         </CommandList>
       </CommandDialog>
     </header>
+    <GlobalFilter />
+    </>
   )
 }
 

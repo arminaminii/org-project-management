@@ -90,6 +90,32 @@ interface DelayedData {
   }
 }
 
+interface AtRiskAssessment {
+  programId: number
+  programName: string
+  programCode: string
+  progressPercent: number
+  riskLevel: 'HIGH' | 'MEDIUM' | 'LOW'
+  riskScore: number
+  riskFactors: {
+    type: string
+    description: string
+    severity: number
+    weight: number
+  }[]
+  status: string | null
+}
+
+interface AtRiskData {
+  assessments: AtRiskAssessment[]
+  summary: {
+    totalAssessed: number
+    highRisk: number
+    mediumRisk: number
+    lowRisk: number
+  }
+}
+
 const PERSIAN_MONTHS = [
   'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
   'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند',
@@ -182,6 +208,17 @@ export default function PerformanceView() {
   })
 
   const delayed = delayedData as DelayedData | undefined
+
+  // ---- Fetch At Risk Programs ----
+  const { data: atRiskData, isLoading: atRiskLoading } = useQuery({
+    queryKey: ['reports-at-risk'],
+    queryFn: () => fetch('/api/reports/at-risk').then(r => {
+      if (!r.ok) throw new Error('خطا در بارگذاری گزارش ریسک')
+      return r.json()
+    }),
+  })
+
+  const atRisk = atRiskData as AtRiskData | undefined
 
   // ---- Build management performance ranking from org tree ----
   const managementRanking = useMemo(() => {
@@ -462,6 +499,124 @@ export default function PerformanceView() {
                       <span className={proj.progressPercent >= 50 ? 'text-sky-600' : 'text-red-600'}>
                         {Math.round(proj.progressPercent)}%
                       </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </ScrollArea>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ===== At Risk Programs ===== */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldAlert className="w-5 h-5 text-amber-500" />
+            پروژه‌های در معرض خطر
+            {atRisk && atRisk.summary.totalAssessed > 0 && (
+              <Badge variant="outline" className="mr-2">
+                {atRisk.summary.totalAssessed}
+              </Badge>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {atRiskLoading ? (
+            <div className="flex items-center justify-center py-8 text-muted-foreground">
+              <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin ml-2" />
+              در حال بارگذاری...
+            </div>
+          ) : !atRisk || atRisk.assessments.length === 0 ? (
+            <div className="text-center text-muted-foreground py-8">
+              <ShieldAlert className="w-8 h-8 mx-auto mb-2 opacity-50" />
+              پروژه‌ای در معرض خطر یافت نشد
+            </div>
+          ) : (
+            <ScrollArea className="max-h-96">
+              <div className="space-y-3">
+                {atRisk.assessments.map((assessment) => (
+                  <div
+                    key={assessment.programId}
+                    className={`p-4 rounded-lg border bg-card hover:bg-accent/50 transition-colors ${
+                      assessment.riskLevel === 'HIGH'
+                        ? 'border-red-300 bg-red-50/50'
+                        : assessment.riskLevel === 'MEDIUM'
+                          ? 'border-amber-300 bg-amber-50/50'
+                          : 'border-emerald-300 bg-emerald-50/50'
+                    }`}
+                  >
+                    {/* Header */}
+                    <div className="flex items-center gap-3 mb-2">
+                      <Badge
+                        className={`shrink-0 text-xs ${
+                          assessment.riskLevel === 'HIGH'
+                            ? 'bg-red-500 text-white'
+                            : assessment.riskLevel === 'MEDIUM'
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {assessment.riskLevel === 'HIGH' ? 'بحرانی' : assessment.riskLevel === 'MEDIUM' ? 'متوسط' : 'کم'}
+                      </Badge>
+                      <span className="text-sm font-medium truncate flex-1">{assessment.programName}</span>
+                      <Badge variant="outline" className="text-[10px] shrink-0">
+                        {assessment.programCode}
+                      </Badge>
+                      <div className="shrink-0 flex items-center gap-1">
+                        <span className="text-xs text-muted-foreground">امتیاز خطر:</span>
+                        <span
+                          className={`text-sm font-bold tabular-nums ${
+                            assessment.riskScore > 60
+                              ? 'text-red-600'
+                              : assessment.riskScore > 30
+                                ? 'text-amber-600'
+                                : 'text-emerald-600'
+                          }`}
+                        >
+                          {assessment.riskScore}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Risk Factors */}
+                    {assessment.riskFactors.length > 0 && (
+                      <div className="space-y-1.5 mt-2">
+                        {assessment.riskFactors.map((factor, idx) => (
+                          <div key={idx} className="flex items-start gap-2 text-xs">
+                            <span
+                              className={`shrink-0 w-1.5 h-1.5 rounded-full mt-1.5 ${
+                                factor.severity >= 4
+                                  ? 'bg-red-500'
+                                  : factor.severity >= 3
+                                    ? 'bg-amber-500'
+                                    : 'bg-sky-500'
+                              }`}
+                            />
+                            <span className="text-muted-foreground">{factor.description}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Progress bar */}
+                    <div className="flex items-center gap-2 mt-3">
+                      <span className="text-xs text-muted-foreground shrink-0">پیشرفت:</span>
+                      <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                        <div
+                          className={`h-1.5 rounded-full ${
+                            assessment.progressPercent >= 80
+                              ? 'bg-emerald-500'
+                              : assessment.progressPercent >= 50
+                                ? 'bg-sky-500'
+                                : assessment.progressPercent >= 25
+                                  ? 'bg-amber-500'
+                                  : 'bg-red-500'
+                          }`}
+                          style={{ width: `${Math.min(100, assessment.progressPercent)}%` }}
+                        />
+                      </div>
+                      <span className="text-xs font-medium tabular-nums shrink-0">{Math.round(assessment.progressPercent)}%</span>
                     </div>
                   </div>
                 ))}

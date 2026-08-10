@@ -6,8 +6,17 @@
 // ============================================================================
 
 import { PrismaClient } from '@prisma/client'
+import { createHash } from 'crypto'
 
 const db = new PrismaClient()
+
+// ---------------------------------------------------------------------------
+// Password Hashing Helper (SHA-256 — must match src/lib/auth.ts)
+// ---------------------------------------------------------------------------
+
+function hashPasswordSync(password: string): string {
+  return createHash('sha256').update(password).digest('hex')
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -375,24 +384,25 @@ async function main() {
   }
 
   const userDefs = [
-    { username: 'admin',   fullName: 'مدیر سیستم',           role: 'SUPER_ADMIN',        orgId: company.organizationId,  email: 'admin@insurance.ir' },
-    { username: 'deputy1', fullName: 'معاون برنامه‌ریزی',     role: 'DEPUTY_MANAGER',     orgId: deputies[3].org.organizationId, email: 'deputy1@insurance.ir' },
-    { username: 'manager1',fullName: 'مدیر فناوری اطلاعات',   role: 'MANAGEMENT_MANAGER', orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'manager1@insurance.ir' },
-    { username: 'pm1',     fullName: 'مدیر پروژه دیجیتال',    role: 'PROJECT_MANAGER',   orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'pm1@insurance.ir' },
-    { username: 'viewer',  fullName: 'کاربر مشاهده‌گر',       role: 'VIEWER',            orgId: mgmtOrgId('طرح و برنامه'), email: 'viewer@insurance.ir' },
+    { username: 'admin',   fullName: 'مدیر سیستم',           role: 'SUPER_ADMIN',        orgId: company.organizationId,  email: 'admin@insurance.ir',   password: 'admin123' },
+    { username: 'deputy1', fullName: 'معاون برنامه‌ریزی',     role: 'DEPUTY_MANAGER',     orgId: deputies[3].org.organizationId, email: 'deputy1@insurance.ir', password: 'deputy123' },
+    { username: 'manager1',fullName: 'مدیر فناوری اطلاعات',   role: 'MANAGEMENT_MANAGER', orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'manager1@insurance.ir', password: 'manager123' },
+    { username: 'pm1',     fullName: 'مدیر پروژه دیجیتال',    role: 'PROJECT_MANAGER',   orgId: mgmtOrgId('فناوری اطلاعات'),  email: 'pm1@insurance.ir',     password: 'pm123' },
+    { username: 'viewer',  fullName: 'کاربر مشاهده‌گر',       role: 'VIEWER',            orgId: mgmtOrgId('طرح و برنامه'), email: 'viewer@insurance.ir',  password: 'viewer123' },
   ]
 
   for (const u of userDefs) {
+    const pwHash = hashPasswordSync(u.password)
     await db.user.upsert({
       where: { username: u.username },
-      update: { fullName: u.fullName, role: u.role, organizationId: u.orgId, email: u.email },
+      update: { fullName: u.fullName, role: u.role, organizationId: u.orgId, email: u.email, passwordHash: pwHash },
       create: {
         username: u.username,
         fullName: u.fullName,
         role: u.role,
         organizationId: u.orgId,
         email: u.email,
-        passwordHash: '$2a$10$dummy.hash.for.seed',
+        passwordHash: pwHash,
       },
     })
   }

@@ -13,11 +13,13 @@ export type ViewType =
   | 'reports'
   | 'performance'
   | 'dictionary'
+  | 'import-export'
   | 'users'
   | 'settings'
   | 'project-detail'
   | 'deputy-detail'
   | 'management-detail'
+  | 'architecture'
 
 interface AppState {
   // Navigation
