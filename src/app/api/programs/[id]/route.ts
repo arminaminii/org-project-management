@@ -1,7 +1,8 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
 import { logAudit, diffObjects } from '@/lib/audit'
-import { validateProgram, canEdit, canDelete } from '@/lib/validation'
+import { validateProgram } from '@/lib/validation'
+import { canEdit, canDelete } from '@/lib/rbac'
 
 interface ActivityNode {
   activityId: number

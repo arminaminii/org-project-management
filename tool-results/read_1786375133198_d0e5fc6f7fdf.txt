@@ -1,0 +1,1159 @@
+     1→     1→'use client'
+     2→     2→
+     3→     3→import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react'
+     4→     4→import { useQuery, useQueryClient } from '@tanstack/react-query'
+     5→     5→import {
+     6→     6→  Select,
+     7→     7→  SelectContent,
+     8→     8→  SelectItem,
+     9→     9→  SelectTrigger,
+    10→    10→  SelectValue,
+    11→    11→} from '@/components/ui/select'
+    12→    12→import { Button } from '@/components/ui/button'
+    13→    13→import { Badge } from '@/components/ui/badge'
+    14→    14→import { ScrollArea } from '@/components/ui/scroll-area'
+    15→    15→import { ProgressBar } from '@/components/shared'
+    16→    16→import {
+    17→    17→  ChevronDown, ChevronUp, Diamond, Calendar, Flame,
+    18→    18→  ArrowUpDown, Baseline, GripHorizontal, CheckCircle2,
+    19→    19→} from 'lucide-react'
+    20→    20→import { useAuthStore } from '@/lib/auth-store'
+    21→    21→import { canEdit as canEditRbac } from '@/lib/rbac'
+    22→    22→
+    23→    23→// ============================================================================
+    24→    24→// Types
+    25→    25→// ============================================================================
+    26→    26→interface GanttActivity {
+    27→    27→  activityId: number
+    28→    28→  activityCode: string
+    29→    29→  activityName: string
+    30→    30→  activityType: string
+    31→    31→  isMilestone: boolean
+    32→    32→  sequenceNo: number
+    33→    33→  level: number
+    34→    34→  parentActivityId: number | null
+    35→    35→  plannedStartDate: string | null
+    36→    36→  plannedEndDate: string | null
+    37→    37→  durationDays: number | null
+    38→    38→  progressPercent: number
+    39→    39→  weight: number | null
+    40→    40→  status: { code: string; name: string } | null
+    41→    41→  monthlyTiming: { month: number; fiscalYearId: number; planned: number; actual: number }[]
+    42→    42→}
+    43→    43→
+    44→    44→interface GanttDependency {
+    45→    45→  id: number
+    46→    46→  from: number
+    47→    47→  to: number
+    48→    48→  type: string
+    49→    49→  lagDays: number | null
+    50→    50→  fromName: string
+    51→    51→  toName: string
+    52→    52→}
+    53→    53→
+    54→    54→interface GanttData {
+    55→    55→  programId: number
+    56→    56→  programName: string
+    57→    57→  plannedStartDate: string | null
+    58→    58→  plannedEndDate: string | null
+    59→    59→  activities: GanttActivity[]
+    60→    60→  dependencies: GanttDependency[]
+    61→    61→  today: string
+    62→    62→  baseline: { date: string; plannedPercent: number }[]
+    63→    63→}
+    64→    64→
+    65→    65→interface CPMNode {
+    66→    66→  activityId: number
+    67→    67→  activityName: string
+    68→    68→  durationDays: number
+    69→    69→  earliestStart: number
+    70→    70→  earliestFinish: number
+    71→    71→  latestStart: number
+    72→    72→  latestFinish: number
+    73→    73→  totalFloat: number
+    74→    74→  freeFloat: number
+    75→    75→  isCritical: boolean
+    76→    76→}
+    77→    77→
+    78→    78→interface CriticalPathData {
+    79→    79→  criticalPath: number[]
+    80→    80→  nodes: CPMNode[]
+    81→    81→  projectDuration: number
+    82→    82→}
+    83→    83→
+    84→    84→interface ProgramItem {
+    85→    85→  programId: number
+    86→    86→  programCode: string
+    87→    87→  programName: string
+    88→    88→}
+    89→    89→
+    90→    90→type ZoomLevel = 'month' | 'week' | 'day'
+    91→    91→type SortField = 'name' | 'startDate' | 'endDate' | 'progress' | 'weight'
+    92→    92→type SortDirection = 'asc' | 'desc'
+    93→    93→
+    94→    94→const ROW_HEIGHT = 36
+    95→    95→const LEFT_PANEL_WIDTH = 320
+    96→    96→const MONTH_LABEL_HEIGHT = 32
+    97→    97→
+    98→    98→const PERSIAN_MONTHS = [
+    99→    99→  'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+   100→   100→  'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند',
+   101→   101→]
+   102→   102→
+   103→   103→const SORT_LABELS: Record<SortField, string> = {
+   104→   104→  name: 'نام',
+   105→   105→  startDate: 'شروع',
+   106→   106→  endDate: 'پایان',
+   107→   107→  progress: 'پیشرفت',
+   108→   108→  weight: 'وزن',
+   109→   109→}
+   110→   110→
+   111→   111→// ============================================================================
+   112→   112→// Color Utilities
+   113→   113→// ============================================================================
+   114→   114→function getActivityColor(status: { code: string; name: string } | null, progress: number): string {
+   115→   115→  if (!status) return '#9ca3af'
+   116→   116→  const code = status.code.toUpperCase()
+   117→   117→  if (code === 'COMPLETED_PROG' || code === 'COMPLETED_ACT' || progress >= 100) return '#10b981'
+   118→   118→  if (code === 'DELAYED_PROG' || code === 'DELAYED_ACT') return '#ef4444'
+   119→   119→  if (code === 'IN_PROGRESS_PROG' || code === 'IN_PROGRESS_ACT') return '#0ea5e9'
+   120→   120→  if (code === 'HOLD' || code === 'ON_HOLD_PROG' || code === 'ON_HOLD_ACT') return '#f59e0b'
+   121→   121→  return '#9ca3af'
+   122→   122→}
+   123→   123→
+   124→   124→function getActivityBgColor(status: { code: string; name: string } | null, progress: number): string {
+   125→   125→  if (!status) return '#e5e7eb'
+   126→   126→  const code = status.code.toUpperCase()
+   127→   127→  if (code === 'COMPLETED_PROG' || code === 'COMPLETED_ACT' || progress >= 100) return '#d1fae5'
+   128→   128→  if (code === 'DELAYED_PROG' || code === 'DELAYED_ACT') return '#fee2e2'
+   129→   129→  if (code === 'IN_PROGRESS_PROG' || code === 'IN_PROGRESS_ACT') return '#e0f2fe'
+   130→   130→  if (code === 'HOLD' || code === 'ON_HOLD_PROG' || code === 'ON_HOLD_ACT') return '#fef3c7'
+   131→   131→  return '#e5e7eb'
+   132→   132→}
+   133→   133→
+   134→   134→// ============================================================================
+   135→   135→// Date Utilities
+   136→   136→// ============================================================================
+   137→   137→function daysBetween(a: Date, b: Date): number {
+   138→   138→  return (b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24)
+   139→   139→}
+   140→   140→
+   141→   141→function addDays(date: Date, days: number): Date {
+   142→   142→  const result = new Date(date)
+   143→   143→  result.setDate(result.getDate() + days)
+   144→   144→  return result
+   145→   145→}
+   146→   146→
+   147→   147→function formatMonthLabel(date: Date): string {
+   148→   148→  return PERSIAN_MONTHS[date.getMonth()] || ''
+   149→   149→}
+   150→   150→
+   151→   151→function formatDateShort(dateStr: string): string {
+   152→   152→  const d = new Date(dateStr)
+   153→   153→  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+   154→   154→}
+   155→   155→
+   156→   156→function formatDateISO(date: Date): string {
+   157→   157→  return date.toISOString().slice(0, 10)
+   158→   158→}
+   159→   159→
+   160→   160→// ============================================================================
+   161→   161→// Sort Utility
+   162→   162→// ============================================================================
+   163→   163→function sortActivities(activities: GanttActivity[], field: SortField, direction: SortDirection): GanttActivity[] {
+   164→   164→  const sorted = [...activities]
+   165→   165→  sorted.sort((a, b) => {
+   166→   166→    let cmp = 0
+   167→   167→    switch (field) {
+   168→   168→      case 'name':
+   169→   169→        cmp = a.activityName.localeCompare(b.activityName, 'fa')
+   170→   170→        break
+   171→   171→      case 'startDate': {
+   172→   172→        const aDate = a.plannedStartDate ? new Date(a.plannedStartDate).getTime() : 0
+   173→   173→        const bDate = b.plannedStartDate ? new Date(b.plannedStartDate).getTime() : 0
+   174→   174→        cmp = aDate - bDate
+   175→   175→        break
+   176→   176→      }
+   177→   177→      case 'endDate': {
+   178→   178→        const aDate = a.plannedEndDate ? new Date(a.plannedEndDate).getTime() : 0
+   179→   179→        const bDate = b.plannedEndDate ? new Date(b.plannedEndDate).getTime() : 0
+   180→   180→        cmp = aDate - bDate
+   181→   181→        break
+   182→   182→      }
+   183→   183→      case 'progress':
+   184→   184→        cmp = a.progressPercent - b.progressPercent
+   185→   185→        break
+   186→   186→      case 'weight':
+   187→   187→        cmp = (a.weight ?? 0) - (b.weight ?? 0)
+   188→   188→        break
+   189→   189→    }
+   190→   190→    return direction === 'asc' ? cmp : -cmp
+   191→   191→  })
+   192→   192→  return sorted
+   193→   193→}
+   194→   194→
+   195→   195→// ============================================================================
+   196→   196→// Drag State
+   197→   197→// ============================================================================
+   198→   198→interface DragState {
+   199→   199→  activityId: number
+   200→   200→  startX: number
+   201→   201→  originalStartDate: Date
+   202→   202→  originalEndDate: Date
+   203→   203→  durationMs: number
+   204→   204→  currentStartDate: Date
+   205→   205→  currentEndDate: Date
+   206→   206→}
+   207→   207→
+   208→   208→// ============================================================================
+   209→   209→// Gantt Chart View
+   210→   210→// ============================================================================
+   211→   211→export default function GanttView() {
+   212→   212→  const [selectedProgramId, setSelectedProgramId] = useState<number | null>(null)
+   213→   213→  const [zoomLevel, setZoomLevel] = useState<ZoomLevel>('month')
+   214→   214→  const [collapsedPhases, setCollapsedPhases] = useState<Set<number>>(new Set())
+   215→   215→  const [showCriticalPath, setShowCriticalPath] = useState(false)
+   216→   216→  const [showBaseline, setShowBaseline] = useState(false)
+   217→   217→  const scrollContainerRef = useRef<HTMLDivElement>(null)
+   218→   218→  const queryClient = useQueryClient()
+   219→   219→
+   220→   220→  // Sort state
+   221→   221→  const [sortField, setSortField] = useState<SortField | null>(null)
+   222→   222→  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+   223→   223→
+   224→   224→  // Drag & Drop state
+   225→   225→  const [dragState, setDragState] = useState<DragState | null>(null)
+   226→   226→  const [dragTooltip, setDragTooltip] = useState<{ x: number; y: number; text: string } | null>(null)
+   227→   227→  const [updateConfirm, setUpdateConfirm] = useState<Map<number, number>>(new Map())
+   228→   228→  const svgRef = useRef<SVGSVGElement>(null)
+   229→   229→
+   230→   230→  // Permission check
+   231→   231→  const { user } = useAuthStore()
+   232→   232→  const userCanEdit = canEditRbac((user?.role as any) ?? 'VIEWER')
+   233→   233→
+   234→   234→  // ---- Fetch Programs ----
+   235→   235→  const { data: programsData, isLoading: programsLoading } = useQuery({
+   236→   236→    queryKey: ['programs-gantt-list'],
+   237→   237→    queryFn: () => fetch('/api/programs?limit=100').then(r => r.json()),
+   238→   238→  })
+   239→   239→
+   240→   240→  const programs: ProgramItem[] = programsData?.items ?? []
+   241→   241→
+   242→   242→  // Auto-select first program
+   243→   243→  useEffect(() => {
+   244→   244→    if (!selectedProgramId && programs.length > 0) {
+   245→   245→      setSelectedProgramId(programs[0].programId)
+   246→   246→    }
+   247→   247→  }, [programs, selectedProgramId])
+   248→   248→
+   249→   249→  // ---- Fetch Gantt Data ----
+   250→   250→  const { data: ganttData, isLoading: ganttLoading, error: ganttError } = useQuery({
+   251→   251→    queryKey: ['gantt', selectedProgramId],
+   252→   252→    queryFn: () => fetch(`/api/programs/${selectedProgramId}/gantt`).then(r => {
+   253→   253→      if (!r.ok) throw new Error('خطا در بارگذاری داده‌های گانت')
+   254→   254→      return r.json()
+   255→   255→    }),
+   256→   256→    enabled: !!selectedProgramId,
+   257→   257→  })
+   258→   258→
+   259→   259→  const data = ganttData as GanttData | undefined
+   260→   260→
+   261→   261→  // ---- Fetch Critical Path Data ----
+   262→   262→  const { data: criticalPathData } = useQuery({
+   263→   263→    queryKey: ['critical-path', selectedProgramId],
+   264→   264→    queryFn: () => fetch(`/api/programs/${selectedProgramId}/critical-path`).then(r => {
+   265→   265→      if (!r.ok) throw new Error('خطا در بارگذاری مسیر بحرانی')
+   266→   266→      return r.json()
+   267→   267→    }),
+   268→   268→    enabled: !!selectedProgramId && showCriticalPath,
+   269→   269→  })
+   270→   270→
+   271→   271→  const cpData = criticalPathData as CriticalPathData | undefined
+   272→   272→  const criticalPathSet = useMemo(() => {
+   273→   273→    if (!cpData?.criticalPath) return new Set<number>()
+   274→   274→    return new Set(cpData.criticalPath)
+   275→   275→  }, [cpData?.criticalPath])
+   276→   276→  const cpmNodeMap = useMemo(() => {
+   277→   277→    if (!cpData?.nodes) return new Map<number, CPMNode>()
+   278→   278→    const map = new Map<number, CPMNode>()
+   279→   279→    for (const node of cpData.nodes) {
+   280→   280→      map.set(node.activityId, node)
+   281→   281→    }
+   282→   282→    return map
+   283→   283→  }, [cpData?.nodes])
+   284→   284→
+   285→   285→  // ---- Compute visible activities (respecting collapsed phases) ----
+   286→   286→  const visibleActivities = useMemo(() => {
+   287→   287→    if (!data?.activities) return []
+   288→   288→    const collapsed = collapsedPhases
+   289→   289→    const result: GanttActivity[] = []
+   290→   290→    const acts = data.activities
+   291→   291→
+   292→   292→    const childrenMap = new Map<number | null, GanttActivity[]>()
+   293→   293→    for (const a of acts) {
+   294→   294→      const parent = a.parentActivityId
+   295→   295→      if (!childrenMap.has(parent)) childrenMap.set(parent, [])
+   296→   296→      childrenMap.get(parent)!.push(a)
+   297→   297→    }
+   298→   298→
+   299→   299→    const walk = (parentId: number | null) => {
+   300→   300→      const children = childrenMap.get(parentId) ?? []
+   301→   301→      children.sort((a, b) => a.sequenceNo - b.sequenceNo)
+   302→   302→      for (const child of children) {
+   303→   303→        result.push(child)
+   304→   304→        if (!collapsed.has(child.activityId)) {
+   305→   305→          walk(child.activityId)
+   306→   306→        }
+   307→   307→      }
+   308→   308→    }
+   309→   309→    walk(null)
+   310→   310→    return result
+   311→   311→  }, [data?.activities, collapsedPhases])
+   312→   312→
+   313→   313→  // ---- Sorted activities (display order only, does not modify data) ----
+   314→   314→  const sortedActivities = useMemo(() => {
+   315→   315→    if (!sortField) return visibleActivities
+   316→   316→    return sortActivities(visibleActivities, sortField, sortDirection)
+   317→   317→  }, [visibleActivities, sortField, sortDirection])
+   318→   318→
+   319→   319→  // ---- Baseline data: use the program's first progress_history or planned dates ----
+   320→   320→  const baselineMap = useMemo(() => {
+   321→   321→    if (!data?.baseline || data.baseline.length === 0 || !showBaseline) return new Map<number, { start: Date; end: Date }>()
+   322→   322→    // The baseline from API is S-curve data; we use the program planned dates as baseline per activity
+   323→   323→    // For individual activity baselines, we use their own planned dates (initial plan)
+   324→   324→    const map = new Map<number, { start: Date; end: Date }>()
+   325→   325→    for (const act of data.activities) {
+   326→   326→      if (act.plannedStartDate && act.plannedEndDate) {
+   327→   327→        map.set(act.activityId, {
+   328→   328→          start: new Date(act.plannedStartDate),
+   329→   329→          end: new Date(act.plannedEndDate),
+   330→   330→        })
+   331→   331→      }
+   332→   332→    }
+   333→   333→    return map
+   334→   334→  }, [data?.activities, data?.baseline, showBaseline])
+   335→   335→
+   336→   336→  // ---- Date range & scaling ----
+   337→   337→  const { dateStart, dateEnd, pixelsPerDay, chartWidth } = useMemo(() => {
+   338→   338→    if (!data?.activities || data.activities.length === 0) {
+   339→   339→      const now = new Date()
+   340→   340→      return { dateStart: now, dateEnd: addDays(now, 30), pixelsPerDay: 30, chartWidth: 900 }
+   341→   341→    }
+   342→   342→
+   343→   343→    let minTime = Infinity
+   344→   344→    let maxTime = -Infinity
+   345→   345→
+   346→   346→    for (const a of data.activities) {
+   347→   347→      if (a.plannedStartDate) {
+   348→   348→        const t = new Date(a.plannedStartDate).getTime()
+   349→   349→        if (t < minTime) minTime = t
+   350→   350→      }
+   351→   351→      if (a.plannedEndDate) {
+   352→   352→        const t = new Date(a.plannedEndDate).getTime()
+   353→   353→        if (t > maxTime) maxTime = t
+   354→   354→      }
+   355→   355→      // Also consider baseline dates
+   356→   356→      if (showBaseline && baselineMap.has(a.activityId)) {
+   357→   357→        const bl = baselineMap.get(a.activityId)!
+   358→   358→        if (bl.start.getTime() < minTime) minTime = bl.start.getTime()
+   359→   359→        if (bl.end.getTime() > maxTime) maxTime = bl.end.getTime()
+   360→   360→      }
+   361→   361→    }
+   362→   362→
+   363→   363→    if (minTime === Infinity) minTime = Date.now()
+   364→   364→    if (maxTime === -Infinity) maxTime = Date.now() + 30 * 24 * 60 * 60 * 1000
+   365→   365→
+   366→   366→    const start = new Date(minTime)
+   367→   367→    start.setDate(start.getDate() - 7)
+   368→   368→    const end = new Date(maxTime)
+   369→   369→    end.setDate(end.getDate() + 7)
+   370→   370→
+   371→   371→    const days = daysBetween(start, end)
+   372→   372→    const ppd = zoomLevel === 'day' ? 40 : zoomLevel === 'week' ? 18 : 8
+   373→   373→    return {
+   374→   374→      dateStart: start,
+   375→   375→      dateEnd: end,
+   376→   376→      pixelsPerDay: ppd,
+   377→   377→      chartWidth: Math.max(days * ppd, 600),
+   378→   378→    }
+   379→   379→  }, [data?.activities, zoomLevel, showBaseline, baselineMap])
+   380→   380→
+   381→   381→  // ---- Date to X position ----
+   382→   382→  const dateToX = useCallback((date: Date): number => {
+   383→   383→    return daysBetween(dateStart, date) * pixelsPerDay
+   384→   384→  }, [dateStart, pixelsPerDay])
+   385→   385→
+   386→   386→  // ---- Month markers ----
+   387→   387→  const monthMarkers = useMemo(() => {
+   388→   388→    const markers: { x: number; label: string; year: number }[] = []
+   389→   389→    const d = new Date(dateStart)
+   390→   390→    d.setDate(1)
+   391→   391→    while (d <= dateEnd) {
+   392→   392→      markers.push({
+   393→   393→        x: dateToX(d),
+   394→   394→        label: formatMonthLabel(d),
+   395→   395→        year: d.getFullYear(),
+   396→   396→      })
+   397→   397→      d.setMonth(d.getMonth() + 1)
+   398→   398→    }
+   399→   399→    return markers
+   400→   400→  }, [dateStart, dateEnd, dateToX])
+   401→   401→
+   402→   402→  // ---- Today X ----
+   403→   403→  const todayX = useMemo(() => dateToX(new Date()), [dateToX])
+   404→   404→
+   405→   405→  // ---- Scroll to today ----
+   406→   406→  const scrollToToday = useCallback(() => {
+   407→   407→    if (scrollContainerRef.current) {
+   408→   408→      const container = scrollContainerRef.current
+   409→   409→      const scrollX = todayX - container.clientWidth / 2
+   410→   410→      container.scrollTo({ left: Math.max(0, scrollX), behavior: 'smooth' })
+   411→   411→    }
+   412→   412→  }, [todayX])
+   413→   413→
+   414→   414→  // ---- Toggle collapse ----
+   415→   415→  const toggleCollapse = useCallback((activityId: number) => {
+   416→   416→    setCollapsedPhases(prev => {
+   417→   417→      const next = new Set(prev)
+   418→   418→      if (next.has(activityId)) next.delete(activityId)
+   419→   419→      else next.add(activityId)
+   420→   420→      return next
+   421→   421→    })
+   422→   422→  }, [])
+   423→   423→
+   424→   424→  // ---- Activity row index map for dependencies ----
+   425→   425→  const activityIndexMap = useMemo(() => {
+   426→   426→    const map = new Map<number, number>()
+   427→   427→    sortedActivities.forEach((a, i) => map.set(a.activityId, i))
+   428→   428→    return map
+   429→   429→  }, [sortedActivities])
+   430→   430→
+   431→   431→  // ---- Sort toggle ----
+   432→   432→  const handleSort = useCallback((field: SortField) => {
+   433→   433→    if (sortField === field) {
+   434→   434→      if (sortDirection === 'asc') {
+   435→   435→        setSortDirection('desc')
+   436→   436→      } else {
+   437→   437→        // Third click: remove sort
+   438→   438→        setSortField(null)
+   439→   439→        setSortDirection('asc')
+   440→   440→      }
+   441→   441→    } else {
+   442→   442→      setSortField(field)
+   443→   443→      setSortDirection('asc')
+   444→   444→    }
+   445→   445→  }, [sortField, sortDirection])
+   446→   446→
+   447→   447→  // ---- Drag & Drop handlers ----
+   448→   448→  const handleDragStart = useCallback((
+   449→   449→    e: React.MouseEvent,
+   450→   450→    activity: GanttActivity
+   451→   451→  ) => {
+   452→   452→    if (!userCanEdit) return
+   453→   453→    if (!activity.plannedStartDate || !activity.plannedEndDate) return
+   454→   454→    e.preventDefault()
+   455→   455→    e.stopPropagation()
+   456→   456→
+   457→   457→    const start = new Date(activity.plannedStartDate)
+   458→   458→    const end = new Date(activity.plannedEndDate)
+   459→   459→    const durationMs = end.getTime() - start.getTime()
+   460→   460→
+   461→   461→    setDragState({
+   462→   462→      activityId: activity.activityId,
+   463→   463→      startX: e.clientX,
+   464→   464→      originalStartDate: start,
+   465→   465→      originalEndDate: end,
+   466→   466→      durationMs,
+   467→   467→      currentStartDate: start,
+   468→   468→      currentEndDate: end,
+   469→   469→    })
+   470→   470→  }, [userCanEdit])
+   471→   471→
+   472→   472→  const handleDragMove = useCallback((
+   473→   473→    e: MouseEvent
+   474→   474→  ) => {
+   475→   475→    if (!dragState) return
+   476→   476→
+   477→   477→    const deltaX = e.clientX - dragState.startX
+   478→   478→    // Convert pixel delta to days delta
+   479→   479→    const daysDelta = deltaX / pixelsPerDay
+   480→   480→    const msDelta = daysDelta * 24 * 60 * 60 * 1000
+   481→   481→
+   482→   482→    const newStartDate = new Date(dragState.originalStartDate.getTime() + msDelta)
+   483→   483→    const newEndDate = new Date(dragState.originalEndDate.getTime() + msDelta)
+   484→   484→
+   485→   485→    setDragState(prev => prev ? {
+   486→   486→      ...prev,
+   487→   487→      currentStartDate: newStartDate,
+   488→   488→      currentEndDate: newEndDate,
+   489→   489→    } : null)
+   490→   490→
+   491→   491→    // Show tooltip near cursor
+   492→   492→    const svgRect = svgRef.current?.getBoundingClientRect()
+   493→   493→    if (svgRect) {
+   494→   494→      setDragTooltip({
+   495→   495→        x: e.clientX - svgRect.left,
+   496→   496→        y: e.clientY - svgRect.top - 30,
+   497→   497→        text: `${formatDateShort(newStartDate.toISOString())} → ${formatDateShort(newEndDate.toISOString())}`,
+   498→   498→      })
+   499→   499→    }
+   500→   500→  }, [dragState, pixelsPerDay])
+   501→   501→
+   502→   502→  const handleDragEnd = useCallback(() => {
+   503→   503→    if (!dragState) return
+   504→   504→
+   505→   505→    // Check if dates actually changed
+   506→   506→    const startChanged = dragState.currentStartDate.getTime() !== dragState.originalStartDate.getTime()
+   507→   507→    const endChanged = dragState.currentEndDate.getTime() !== dragState.originalEndDate.getTime()
+   508→   508→
+   509→   509→    if (startChanged || endChanged) {
+   510→   510→      // Call PATCH API to update the activity dates
+   511→   511→      fetch(`/api/activities/${dragState.activityId}`, {
+   512→   512→        method: 'PATCH',
+   513→   513→        headers: { 'Content-Type': 'application/json' },
+   514→   514→        body: JSON.stringify({
+   515→   515→          plannedStartDate: formatDateISO(dragState.currentStartDate),
+   516→   516→          plannedEndDate: formatDateISO(dragState.currentEndDate),
+   517→   517→          durationDays: Math.round(
+   518→   518→            (dragState.currentEndDate.getTime() - dragState.currentStartDate.getTime()) / (1000 * 60 * 60 * 24)
+   519→   519→          ),
+   520→   520→          _role: user?.role,
+   521→   521→          _userId: user?.userId,
+   522→   522→        }),
+   523→   523→      })
+   524→   524→        .then(r => {
+   525→   525→          if (r.ok) {
+   526→   526→            // Show confirmation indicator
+   527→   527→            setUpdateConfirm(prev => {
+   528→   528→              const next = new Map(prev)
+   529→   529→              next.set(dragState.activityId, Date.now())
+   530→   530→              return next
+   531→   531→            })
+   532→   532→            // Invalidate gantt query to refetch
+   533→   533→            queryClient.invalidateQueries({ queryKey: ['gantt', selectedProgramId] })
+   534→   534→            // Clear confirmation after 2 seconds
+   535→   535→            setTimeout(() => {
+   536→   536→              setUpdateConfirm(prev => {
+   537→   537→                const next = new Map(prev)
+   538→   538→                next.delete(dragState.activityId)
+   539→   539→                return next
+   540→   540→              })
+   541→   541→            }, 2000)
+   542→   542→          }
+   543→   543→        })
+   544→   544→        .catch(console.error)
+   545→   545→    }
+   546→   546→
+   547→   547→    setDragState(null)
+   548→   548→    setDragTooltip(null)
+   549→   549→  }, [dragState, user?.role, user?.userId, queryClient, selectedProgramId])
+   550→   550→
+   551→   551→  // Global mouse events for drag
+   552→   552→  useEffect(() => {
+   553→   553→    if (!dragState) return
+   554→   554→
+   555→   555→    const onMouseMove = (e: MouseEvent) => handleDragMove(e)
+   556→   556→    const onMouseUp = () => handleDragEnd()
+   557→   557→
+   558→   558→    window.addEventListener('mousemove', onMouseMove)
+   559→   559→    window.addEventListener('mouseup', onMouseUp)
+   560→   560→
+   561→   561→    return () => {
+   562→   562→      window.removeEventListener('mousemove', onMouseMove)
+   563→   563→      window.removeEventListener('mouseup', onMouseUp)
+   564→   564→    }
+   565→   565→  }, [dragState, handleDragMove, handleDragEnd])
+   566→   566→
+   567→   567→  // ---- Loading State ----
+   568→   568→  if (programsLoading) {
+   569→   569→    return (
+   570→   570→      <div className="flex items-center justify-center h-full min-h-[400px]">
+   571→   571→        <div className="flex items-center gap-3 text-muted-foreground">
+   572→   572→          <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+   573→   573→          <span>در حال بارگذاری...</span>
+   574→   574→        </div>
+   575→   575→      </div>
+   576→   576→    )
+   577→   577→  }
+   578→   578→
+   579→   579→  if (ganttError) {
+   580→   580→    return (
+   581→   581→      <div className="flex items-center justify-center h-full min-h-[400px]">
+   582→   582→        <div className="text-center">
+   583→   583→          <p className="text-red-500 text-lg mb-2">خطا در بارگذاری داده‌ها</p>
+   584→   584→          <p className="text-muted-foreground text-sm">{(ganttError as Error).message}</p>
+   585→   585→        </div>
+   586→   586→      </div>
+   587→   587→    )
+   588→   588→  }
+   589→   589→
+   590→   590→  const totalHeight = sortedActivities.length * ROW_HEIGHT + MONTH_LABEL_HEIGHT
+   591→   591→
+   592→   592→  return (
+   593→   593→    <div className="flex flex-col h-full" dir="rtl">
+   594→   594→      {/* ===== Top Bar ===== */}
+   595→   595→      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-card flex-wrap">
+   596→   596→        {/* Program Selector */}
+   597→   597→        <div className="flex items-center gap-2">
+   598→   598→          <span className="text-sm font-medium text-muted-foreground">برنامه:</span>
+   599→   599→          <Select
+   600→   600→            value={selectedProgramId?.toString() ?? ''}
+   601→   601→            onValueChange={(val: string) => setSelectedProgramId(Number(val))}
+   602→   602→          >
+   603→   603→            <SelectTrigger className="w-[280px]">
+   604→   604→              <SelectValue placeholder="انتخاب برنامه..." />
+   605→   605→            </SelectTrigger>
+   606→   606→            <SelectContent>
+   607→   607→              {programs.map(p => (
+   608→   608→                <SelectItem key={p.programId} value={p.programId.toString()}>
+   609→   609→                  {p.programName}
+   610→   610→                </SelectItem>
+   611→   611→              ))}
+   612→   612→            </SelectContent>
+   613→   613→          </Select>
+   614→   614→        </div>
+   615→   615→
+   616→   616→        {/* Zoom Level */}
+   617→   617→        <div className="flex items-center gap-1 border-r border-border pr-3 mr-1">
+   618→   618→          <span className="text-sm font-medium text-muted-foreground ml-2">زوم:</span>
+   619→   619→          <Button
+   620→   620→            variant={zoomLevel === 'month' ? 'default' : 'outline'}
+   621→   621→            size="sm"
+   622→   622→            onClick={() => setZoomLevel('month')}
+   623→   623→          >
+   624→   624→            ماه
+   625→   625→          </Button>
+   626→   626→          <Button
+   627→   627→            variant={zoomLevel === 'week' ? 'default' : 'outline'}
+   628→   628→            size="sm"
+   629→   629→            onClick={() => setZoomLevel('week')}
+   630→   630→          >
+   631→   631→            هفته
+   632→   632→          </Button>
+   633→   633→          <Button
+   634→   634→            variant={zoomLevel === 'day' ? 'default' : 'outline'}
+   635→   635→            size="sm"
+   636→   636→            onClick={() => setZoomLevel('day')}
+   637→   637→          >
+   638→   638→            روز
+   639→   639→          </Button>
+   640→   640→        </div>
+   641→   641→
+   642→   642→        {/* Today Button */}
+   643→   643→        <Button variant="outline" size="sm" onClick={scrollToToday} className="gap-1.5">
+   644→   644→          <Calendar className="w-4 h-4" />
+   645→   645→          امروز
+   646→   646→        </Button>
+   647→   647→
+   648→   648→        {/* Critical Path Toggle */}
+   649→   649→        <Button
+   650→   650→          variant={showCriticalPath ? 'default' : 'outline'}
+   651→   651→          size="sm"
+   652→   652→          onClick={() => setShowCriticalPath(!showCriticalPath)}
+   653→   653→          className="gap-1.5"
+   654→   654→        >
+   655→   655→          <Flame className="w-4 h-4" />
+   656→   656→          مسیر بحرانی
+   657→   657→        </Button>
+   658→   658→
+   659→   659→        {/* Baseline Toggle */}
+   660→   660→        <Button
+   661→   661→          variant={showBaseline ? 'default' : 'outline'}
+   662→   662→          size="sm"
+   663→   663→          onClick={() => setShowBaseline(!showBaseline)}
+   664→   664→          className="gap-1.5"
+   665→   665→        >
+   666→   666→          <Baseline className="w-4 h-4" />
+   667→   667→          خط پایه
+   668→   668→        </Button>
+   669→   669→
+   670→   670→        {/* Drag indicator */}
+   671→   671→        {userCanEdit && (
+   672→   672→          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+   673→   673→            <GripHorizontal className="w-3.5 h-3.5" />
+   674→   674→            <span>جابجایی تاریخ</span>
+   675→   675→          </div>
+   676→   676→        )}
+   677→   677→
+   678→   678→        {/* Program Info */}
+   679→   679→        {data && (
+   680→   680→          <div className="flex items-center gap-2 mr-auto">
+   681→   681→            <Badge variant="outline">{data.activities.length} فعالیت</Badge>
+   682→   682→            <Badge variant="outline">{data.dependencies.length} وابستگی</Badge>
+   683→   683→          </div>
+   684→   684→        )}
+   685→   685→      </div>
+   686→   686→
+   687→   687→      {/* ===== Gantt Chart Body ===== */}
+   688→   688→      {ganttLoading ? (
+   689→   689→        <div className="flex items-center justify-center flex-1">
+   690→   690→          <div className="flex items-center gap-3 text-muted-foreground">
+   691→   691→            <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+   692→   692→            <span>در حال بارگذاری گانت...</span>
+   693→   693→          </div>
+   694→   694→        </div>
+   695→   695→      ) : !data || sortedActivities.length === 0 ? (
+   696→   696→        <div className="flex items-center justify-center flex-1 text-muted-foreground">
+   697→   697→          {selectedProgramId ? 'فعالیتی برای نمایش وجود ندارد' : 'لطفاً یک برنامه انتخاب کنید'}
+   698→   698→        </div>
+   699→   699→      ) : (
+   700→   700→        <div className="flex flex-1 overflow-hidden">
+   701→   701→          {/* ===== Left Panel: Activity Tree ===== */}
+   702→   702→          <div
+   703→   703→            className="border-l border-border bg-card shrink-0 flex flex-col"
+   704→   704→            style={{ width: LEFT_PANEL_WIDTH }}
+   705→   705→          >
+   706→   706→            {/* Header */}
+   707→   707→            <div
+   708→   708→              className="flex items-center px-3 text-xs font-medium text-muted-foreground border-b border-border bg-muted/50"
+   709→   709→              style={{ height: MONTH_LABEL_HEIGHT }}
+   710→   710→            >
+   711→   711→              <span className="flex-1">نام فعالیت</span>
+   712→   712→              <span className="w-12 text-center">وزن</span>
+   713→   713→              <span className="w-14 text-center">پیشرفت</span>
+   714→   714→            </div>
+   715→   715→
+   716→   716→            {/* Sort Controls */}
+   717→   717→            <div className="flex items-center gap-0.5 px-2 py-1 border-b border-border/50 bg-muted/30 flex-wrap">
+   718→   718→              <span className="text-[10px] text-muted-foreground ml-1">مرتب‌سازی:</span>
+   719→   719→              {(Object.keys(SORT_LABELS) as SortField[]).map((field) => (
+   720→   720→                <button
+   721→   721→                  key={field}
+   722→   722→                  onClick={() => handleSort(field)}
+   723→   723→                  className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] transition-colors
+   724→   724→                    ${sortField === field ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:bg-accent'}
+   725→   725→                  `}
+   726→   726→                >
+   727→   727→                  <span>{SORT_LABELS[field]}</span>
+   728→   728→                  {sortField === field && (
+   729→   729→                    <ArrowUpDown className={`w-2.5 h-2.5 ${sortDirection === 'desc' ? 'rotate-180' : ''}`} />
+   730→   730→                  )}
+   731→   731→                </button>
+   732→   732→              ))}
+   733→   733→              {sortField && (
+   734→   734→                <button
+   735→   735→                  onClick={() => { setSortField(null); setSortDirection('asc') }}
+   736→   736→                  className="px-1.5 py-0.5 rounded text-[10px] text-muted-foreground hover:bg-accent"
+   737→   737→                >
+   738→   738→                  ✕
+   739→   739→                </button>
+   740→   740→              )}
+   741→   741→            </div>
+   742→   742→
+   743→   743→            {/* Rows */}
+   744→   744→            <ScrollArea className="flex-1" style={{ height: totalHeight - MONTH_LABEL_HEIGHT }}>
+   745→   745→              {sortedActivities.map((activity) => {
+   746→   746→                const hasChildren = data.activities.some(
+   747→   747→                  a => a.parentActivityId === activity.activityId
+   748→   748→                )
+   749→   749→                const isCollapsed = collapsedPhases.has(activity.activityId)
+   750→   750→                const isConfirming = updateConfirm.has(activity.activityId)
+   751→   751→
+   752→   752→                return (
+   753→   753→                  <div
+   754→   754→                    key={activity.activityId}
+   755→   755→                    className={`flex items-center px-2 border-b border-border/50 hover:bg-accent/50 transition-colors
+   756→   756→                      ${isConfirming ? 'bg-emerald-50/50' : ''}
+   757→   757→                    `}
+   758→   758→                    style={{
+   759→   759→                      height: ROW_HEIGHT,
+   760→   760→                      paddingRight: `${activity.level * 20 + 8}px`,
+   761→   761→                    }}
+   762→   762→                  >
+   763→   763→                    {/* Collapse toggle */}
+   764→   764→                    {hasChildren ? (
+   765→   765→                      <button
+   766→   766→                        onClick={() => toggleCollapse(activity.activityId)}
+   767→   767→                        className="shrink-0 ml-1 text-muted-foreground hover:text-foreground"
+   768→   768→                      >
+   769→   769→                        {isCollapsed ? (
+   770→   770→                          <ChevronDown className="w-3.5 h-3.5" />
+   771→   771→                        ) : (
+   772→   772→                          <ChevronUp className="w-3.5 h-3.5" />
+   773→   773→                        )}
+   774→   774→                      </button>
+   775→   775→                    ) : (
+   776→   776→                      <span className="w-3.5 shrink-0" />
+   777→   777→                    )}
+   778→   778→
+   779→   779→                    {/* Milestone diamond */}
+   780→   780→                    {activity.isMilestone && (
+   781→   781→                      <Diamond className="w-3.5 h-3.5 shrink-0 text-amber-500 ml-1" />
+   782→   782→                    )}
+   783→   783→
+   784→   784→                    {/* Name */}
+   785→   785→                    <span
+   786→   786→                      className={`flex-1 text-sm truncate ${
+   787→   787→                        hasChildren ? 'font-bold' : ''
+   788→   788→                      } ${activity.isMilestone ? 'text-amber-600' : ''}`}
+   789→   789→                    >
+   790→   790→                      {activity.activityName}
+   791→   791→                    </span>
+   792→   792→
+   793→   793→                    {/* Update confirmation indicator */}
+   794→   794→                    {isConfirming && (
+   795→   795→                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-500 ml-1" />
+   796→   796→                    )}
+   797→   797→
+   798→   798→                    {/* Weight */}
+   799→   799→                    <span className="w-12 text-center text-xs text-muted-foreground tabular-nums">
+   800→   800→                      {activity.weight ?? '-'}
+   801→   801→                    </span>
+   802→   802→
+   803→   803→                    {/* Progress */}
+   804→   804→                    <div className="w-14">
+   805→   805→                      <ProgressBar value={activity.progressPercent} showLabel size="sm" />
+   806→   806→                    </div>
+   807→   807→                  </div>
+   808→   808→                )
+   809→   809→              })}
+   810→   810→            </ScrollArea>
+   811→   811→          </div>
+   812→   812→
+   813→   813→          {/* ===== Right Panel: Timeline ===== */}
+   814→   814→          <div
+   815→   815→            ref={scrollContainerRef}
+   816→   816→            className="flex-1 overflow-auto"
+   817→   817→          >
+   818→   818→            <div style={{ width: chartWidth, minHeight: totalHeight }}>
+   819→   819→              <svg
+   820→   820→                ref={svgRef}
+   821→   821→                width={chartWidth}
+   822→   822→                height={totalHeight}
+   823→   823→                className={`select-none ${dragState ? 'cursor-grabbing' : ''}`}
+   824→   824→              >
+   825→   825→                {/* Month label background */}
+   826→   826→                <rect
+   827→   827→                  x={0}
+   828→   828→                  y={0}
+   829→   829→                  width={chartWidth}
+   830→   830→                  height={MONTH_LABEL_HEIGHT}
+   831→   831→                  fill="hsl(var(--muted))"
+   832→   832→                  opacity={0.5}
+   833→   833→                />
+   834→   834→
+   835→   835→                {/* Month grid lines and labels */}
+   836→   836→                {monthMarkers.map((m, i) => (
+   837→   837→                  <g key={`month-${i}`}>
+   838→   838→                    <line
+   839→   839→                      x1={m.x}
+   840→   840→                      y1={0}
+   841→   841→                      x2={m.x}
+   842→   842→                      y2={totalHeight}
+   843→   843→                      stroke="hsl(var(--border))"
+   844→   844→                      strokeWidth={0.5}
+   845→   845→                      strokeDasharray="4 4"
+   846→   846→                    />
+   847→   847→                    <text
+   848→   848→                      x={m.x + 6}
+   849→   849→                      y={20}
+   850→   850→                      className="text-[11px] fill-muted-foreground font-medium"
+   851→   851→                      fontFamily="inherit"
+   852→   852→                    >
+   853→   853→                      {m.label} {m.year}
+   854→   854→                    </text>
+   855→   855→                  </g>
+   856→   856→                ))}
+   857→   857→
+   858→   858→                {/* Row backgrounds (alternating) */}
+   859→   859→                {sortedActivities.map((_, idx) => (
+   860→   860→                  <rect
+   861→   861→                    key={`rowbg-${idx}`}
+   862→   862→                    x={0}
+   863→   863→                    y={MONTH_LABEL_HEIGHT + idx * ROW_HEIGHT}
+   864→   864→                    width={chartWidth}
+   865→   865→                    height={ROW_HEIGHT}
+   866→   866→                    fill={idx % 2 === 0 ? 'transparent' : 'hsl(var(--muted))'}
+   867→   867→                    opacity={idx % 2 === 0 ? 0 : 0.3}
+   868→   868→                  />
+   869→   869→                ))}
+   870→   870→
+   871→   871→                {/* Activity Bars */}
+   872→   872→                {sortedActivities.map((activity, idx) => {
+   873→   873→                  const y = MONTH_LABEL_HEIGHT + idx * ROW_HEIGHT
+   874→   874→                  const barY = y + 8
+   875→   875→                  const barHeight = ROW_HEIGHT - 16
+   876→   876→                  const isDragging = dragState?.activityId === activity.activityId
+   877→   877→                  const isConfirming = updateConfirm.has(activity.activityId)
+   878→   878→
+   879→   879→                  // Use drag dates if currently dragging this activity
+   880→   880→                  const effectiveStartDate = isDragging
+   881→   881→                    ? dragState.currentStartDate
+   882→   882→                    : activity.plannedStartDate
+   883→   883→                      ? new Date(activity.plannedStartDate)
+   884→   884→                      : null
+   885→   885→                  const effectiveEndDate = isDragging
+   886→   886→                    ? dragState.currentEndDate
+   887→   887→                    : activity.plannedEndDate
+   888→   888→                      ? new Date(activity.plannedEndDate)
+   889→   889→                      : null
+   890→   890→
+   891→   891→                  // Milestone: draw diamond
+   892→   892→                  if (activity.isMilestone) {
+   893→   893→                    const date = effectiveEndDate ?? effectiveStartDate
+   894→   894→                    if (!date) return null
+   895→   895→                    const cx = dateToX(date)
+   896→   896→                    const cy = y + ROW_HEIGHT / 2
+   897→   897→                    const size = 8
+   898→   898→                    const color = getActivityColor(activity.status, activity.progressPercent)
+   899→   899→                    const isMsCritical = showCriticalPath && criticalPathSet.has(activity.activityId)
+   900→   900→                    const msCpmNode = showCriticalPath ? cpmNodeMap.get(activity.activityId) : undefined
+   901→   901→
+   902→   902→                    return (
+   903→   903→                      <g key={`act-${activity.activityId}`}>
+   904→   904→                        {isMsCritical && (
+   905→   905→                          <circle
+   906→   906→                            cx={cx}
+   907→   907→                            cy={cy}
+   908→   908→                            r={size + 4}
+   909→   909→                            fill="none"
+   910→   910→                            stroke="#ef4444"
+   911→   911→                            strokeWidth={2}
+   912→   912→                            opacity={0.7}
+   913→   913→                          />
+   914→   914→                        )}
+   915→   915→                        <polygon
+   916→   916→                          points={`${cx},${cy - size} ${cx + size},${cy} ${cx},${cy + size} ${cx - size},${cy}`}
+   917→   917→                          fill={isMsCritical ? '#ef4444' : color}
+   918→   918→                          stroke={isMsCritical ? '#ef4444' : color}
+   919→   919→                          strokeWidth={isMsCritical ? 2 : 1}
+   920→   920→                        />
+   921→   921→                        <title>{`${activity.activityName} - ${activity.progressPercent}%${msCpmNode ? `\nشناوری کل: ${msCpmNode.totalFloat} روز${msCpmNode.isCritical ? '\n⚠ مسیر بحرانی' : ''}` : ''}`}</title>
+   922→   922→                      </g>
+   923→   923→                    )
+   924→   924→                  }
+   925→   925→
+   926→   926→                  // Regular activity bar
+   927→   927→                  if (!effectiveStartDate || !effectiveEndDate) return null
+   928→   928→
+   929→   929→                  const x1 = dateToX(effectiveStartDate)
+   930→   930→                  const x2 = dateToX(effectiveEndDate)
+   931→   931→                  const barWidth = Math.max(x2 - x1, 4)
+   932→   932→                  const progressWidth = barWidth * (activity.progressPercent / 100)
+   933→   933→                  const bgColor = getActivityBgColor(activity.status, activity.progressPercent)
+   934→   934→                  const fillColor = getActivityColor(activity.status, activity.progressPercent)
+   935→   935→                  const isCritical = showCriticalPath && criticalPathSet.has(activity.activityId)
+   936→   936→                  const cpmNode = showCriticalPath ? cpmNodeMap.get(activity.activityId) : undefined
+   937→   937→
+   938→   938→                  // Baseline bar data
+   939→   939→                  const baselineData = showBaseline ? baselineMap.get(activity.activityId) : null
+   940→   940→
+   941→   941→                  return (
+   942→   942→                    <g key={`act-${activity.activityId}`}>
+   943→   943→                      {/* Baseline bar (drawn behind the activity bar) */}
+   944→   944→                      {baselineData && (
+   945→   945→                        <g>
+   946→   946→                          <rect
+   947→   947→                            x={dateToX(baselineData.start)}
+   948→   948→                            y={barY + barHeight / 2 - 3}
+   949→   949→                            width={Math.max(dateToX(baselineData.end) - dateToX(baselineData.start), 4)}
+   950→   950→                            height={6}
+   951→   951→                            rx={2}
+   952→   952→                            fill="#9ca3af"
+   953→   953→                            fillOpacity={0.25}
+   954→   954→                            stroke="#9ca3af"
+   955→   955→                            strokeWidth={1}
+   956→   956→                            strokeDasharray="4 2"
+   957→   957→                            strokeOpacity={0.5}
+   958→   958→                          />
+   959→   959→                          <title>{`خط پایه: ${formatDateShort(baselineData.start.toISOString())} → ${formatDateShort(baselineData.end.toISOString())}`}</title>
+   960→   960→                        </g>
+   961→   961→                      )}
+   962→   962→
+   963→   963→                      {/* Critical path glow effect */}
+   964→   964→                      {isCritical && (
+   965→   965→                        <rect
+   966→   966→                          x={x1 - 2}
+   967→   967→                          y={barY - 2}
+   968→   968→                          width={barWidth + 4}
+   969→   969→                          height={barHeight + 4}
+   970→   970→                          rx={6}
+   971→   971→                          fill="none"
+   972→   972→                          stroke="#ef4444"
+   973→   973→                          strokeWidth={2.5}
+   974→   974→                          opacity={0.7}
+   975→   975→                        />
+   976→   976→                      )}
+   977→   977→                      {/* Background bar */}
+   978→   978→                      <rect
+   979→   979→                        x={x1}
+   980→   980→                        y={barY}
+   981→   981→                        width={barWidth}
+   982→   982→                        height={barHeight}
+   983→   983→                        rx={4}
+   984→   984→                        fill={isDragging ? '#fef3c7' : bgColor}
+   985→   985→                        stroke={isCritical ? '#ef4444' : isDragging ? '#f59e0b' : isConfirming ? '#10b981' : fillColor}
+   986→   986→                        strokeWidth={isCritical ? 2 : isDragging ? 2 : isConfirming ? 2 : 1}
+   987→   987→                        opacity={isDragging ? 0.9 : 0.8}
+   988→   988→                        style={{ cursor: userCanEdit ? 'grab' : 'default' }}
+   989→   989→                        onMouseDown={(e) => handleDragStart(e as unknown as React.MouseEvent, activity)}
+   990→   990→                      />
+   991→   991→                      {/* Progress fill */}
+   992→   992→                      {activity.progressPercent > 0 && (
+   993→   993→                        <rect
+   994→   994→                          x={x1}
+   995→   995→                          y={barY}
+   996→   996→                          width={progressWidth}
+   997→   997→                          height={barHeight}
+   998→   998→                          rx={4}
+   999→   999→                          fill={isCritical ? '#ef4444' : fillColor}
+  1000→  1000→                          opacity={0.6}
+  1001→  1001→                          style={{ cursor: userCanEdit ? 'grab' : 'default', pointerEvents: 'none' }}
+  1002→  1002→                        />
+  1003→  1003→                      )}
+  1004→  1004→                      {/* Label */}
+  1005→  1005→                      <text
+  1006→  1006→                        x={x1 + 6}
+  1007→  1007→                        y={barY + barHeight / 2 + 4}
+  1008→  1008→                        className={`text-[10px] ${isCritical ? 'fill-red-600 font-bold' : 'fill-foreground'}`}
+  1009→  1009→                        fontFamily="inherit"
+  1010→  1010→                        style={{ pointerEvents: 'none' }}
+  1011→  1011→                      >
+  1012→  1012→                        {Math.round(activity.progressPercent)}%
+  1013→  1013→                      </text>
+  1014→  1014→                      {/* Drag handle indicators */}
+  1015→  1015→                      {userCanEdit && !isDragging && (
+  1016→  1016→                        <>
+  1017→  1017→                          <circle
+  1018→  1018→                            cx={x1 + 4}
+  1019→  1019→                            cy={barY + barHeight / 2}
+  1020→  1020→                            r={2}
+  1021→  1021→                            fill={fillColor}
+  1022→  1022→                            fillOpacity={0.5}
+  1023→  1023→                            style={{ pointerEvents: 'none' }}
+  1024→  1024→                          />
+  1025→  1025→                          <circle
+  1026→  1026→                            cx={x1 + barWidth - 4}
+  1027→  1027→                            cy={barY + barHeight / 2}
+  1028→  1028→                            r={2}
+  1029→  1029→                            fill={fillColor}
+  1030→  1030→                            fillOpacity={0.5}
+  1031→  1031→                            style={{ pointerEvents: 'none' }}
+  1032→  1032→                          />
+  1033→  1033→                        </>
+  1034→  1034→                      )}
+  1035→  1035→                      {/* Update confirmation glow */}
+  1036→  1036→                      {isConfirming && (
+  1037→  1037→                        <rect
+  1038→  1038→                          x={x1 - 3}
+  1039→  1039→                          y={barY - 3}
+  1040→  1040→                          width={barWidth + 6}
+  1041→  1041→                          height={barHeight + 6}
+  1042→  1042→                          rx={6}
+  1043→  1043→                          fill="none"
+  1044→  1044→                          stroke="#10b981"
+  1045→  1045→                          strokeWidth={2}
+  1046→  1046→                          opacity={0.7}
+  1047→  1047→                        >
+  1048→  1048→                          <animate attributeName="opacity" values="0.7;0.2;0.7" dur="1s" repeatCount="indefinite" />
+  1049→  1049→                        </rect>
+  1050→  1050→                      )}
+  1051→  1051→                      <title>
+  1052→  1052→                        {`${activity.activityName}\n${formatDateShort(effectiveStartDate.toISOString())} → ${formatDateShort(effectiveEndDate.toISOString())}\nپیشرفت: ${Math.round(activity.progressPercent)}%${cpmNode ? `\nشناوری کل: ${cpmNode.totalFloat} روز\nشناوری آزاد: ${cpmNode.freeFloat} روز${cpmNode.isCritical ? '\n⚠ مسیر بحرانی' : ''}` : ''}${baselineData ? `\nخط پایه: ${formatDateShort(baselineData.start.toISOString())} → ${formatDateShort(baselineData.end.toISOString())}` : ''}`}
+  1053→  1053→                      </title>
+  1054→  1054→                    </g>
+  1055→  1055→                  )
+  1056→  1056→                })}
+  1057→  1057→
+  1058→  1058→                {/* Dependencies (arrows) */}
+  1059→  1059→                {data.dependencies.map((dep) => {
+  1060→  1060→                  const fromIdx = activityIndexMap.get(dep.from)
+  1061→  1061→                  const toIdx = activityIndexMap.get(dep.to)
+  1062→  1062→                  if (fromIdx === undefined || toIdx === undefined) return null
+  1063→  1063→
+  1064→  1064→                  const fromAct = sortedActivities[fromIdx]
+  1065→  1065→                  const toAct = sortedActivities[toIdx]
+  1066→  1066→                  if (!fromAct || !toAct) return null
+  1067→  1067→
+  1068→  1068→                  const fromEnd = fromAct.plannedEndDate ? new Date(fromAct.plannedEndDate) : null
+  1069→  1069→                  const toStart = toAct.plannedStartDate ? new Date(toAct.plannedStartDate) : null
+  1070→  1070→                  if (!fromEnd || !toStart) return null
+  1071→  1071→
+  1072→  1072→                  const x1 = dateToX(fromEnd)
+  1073→  1073→                  const y1 = MONTH_LABEL_HEIGHT + fromIdx * ROW_HEIGHT + ROW_HEIGHT / 2
+  1074→  1074→                  const x2 = dateToX(toStart)
+  1075→  1075→                  const y2 = MONTH_LABEL_HEIGHT + toIdx * ROW_HEIGHT + ROW_HEIGHT / 2
+  1076→  1076→
+  1077→  1077→                  return (
+  1078→  1078→                    <g key={`dep-${dep.id}`}>
+  1079→  1079→                      <line
+  1080→  1080→                        x1={x1}
+  1081→  1081→                        y1={y1}
+  1082→  1082→                        x2={x2}
+  1083→  1083→                        y2={y2}
+  1084→  1084→                        stroke="#6b7280"
+  1085→  1085→                        strokeWidth={1}
+  1086→  1086→                        strokeDasharray="3 2"
+  1087→  1087→                      />
+  1088→  1088→                      <polygon
+  1089→  1089→                        points={`${x2},${y2} ${x2 - 5},${y2 - 3} ${x2 - 5},${y2 + 3}`}
+  1090→  1090→                        fill="#6b7280"
+  1091→  1091→                      />
+  1092→  1092→                    </g>
+  1093→  1093→                  )
+  1094→  1094→                })}
+  1095→  1095→
+  1096→  1096→                {/* Today Line */}
+  1097→  1097→                {todayX > 0 && todayX < chartWidth && (
+  1098→  1098→                  <g>
+  1099→  1099→                    <line
+  1100→  1100→                      x1={todayX}
+  1101→  1101→                      y1={MONTH_LABEL_HEIGHT}
+  1102→  1102→                      x2={todayX}
+  1103→  1103→                      y2={totalHeight}
+  1104→  1104→                      stroke="#ef4444"
+  1105→  1105→                      strokeWidth={1.5}
+  1106→  1106→                      strokeDasharray="6 3"
+  1107→  1107→                    />
+  1108→  1108→                    <rect
+  1109→  1109→                      x={todayX - 20}
+  1110→  1110→                      y={2}
+  1111→  1111→                      width={40}
+  1112→  1112→                      height={16}
+  1113→  1113→                      rx={3}
+  1114→  1114→                      fill="#ef4444"
+  1115→  1115→                    />
+  1116→  1116→                    <text
+  1117→  1117→                      x={todayX}
+  1118→  1118→                      y={13}
+  1119→  1119→                      textAnchor="middle"
+  1120→  1120→                      className="text-[9px] fill-white font-medium"
+  1121→  1121→                      fontFamily="inherit"
+  1122→  1122→                    >
+  1123→  1123→                      امروز
+  1124→  1124→                    </text>
+  1125→  1125→                  </g>
+  1126→  1126→                )}
+  1127→  1127→
+  1128→  1128→                {/* Drag Tooltip */}
+  1129→  1129→                {dragTooltip && (
+  1130→  1130→                  <g>
+  1131→  1131→                    <rect
+  1132→  1132→                      x={dragTooltip.x - 80}
+  1133→  1133→                      y={dragTooltip.y - 12}
+  1134→  1134→                      width={160}
+  1135→  1135→                      height={24}
+  1136→  1136→                      rx={4}
+  1137→  1137→                      fill="#1f2937"
+  1138→  1138→                      fillOpacity={0.9}
+  1139→  1139→                    />
+  1140→  1140→                    <text
+  1141→  1141→                      x={dragTooltip.x}
+  1142→  1142→                      y={dragTooltip.y + 4}
+  1143→  1143→                      textAnchor="middle"
+  1144→  1144→                      className="text-[10px] fill-white font-medium"
+  1145→  1145→                      fontFamily="inherit"
+  1146→  1146→                    >
+  1147→  1147→                      {dragTooltip.text}
+  1148→  1148→                    </text>
+  1149→  1149→                  </g>
+  1150→  1150→                )}
+  1151→  1151→              </svg>
+  1152→  1152→            </div>
+  1153→  1153→          </div>
+  1154→  1154→        </div>
+  1155→  1155→      )}
+  1156→  1156→    </div>
+  1157→  1157→  )
+  1158→  1158→}
+  1159→  1159→

@@ -16,7 +16,7 @@ export async function GET() {
             progressPercent: { lt: 100 },
           },
           {
-            status: { statusCode: 'DELAYED' },
+            status: { statusCode: 'DELAYED_PROG' },
           },
         ],
       },
@@ -58,7 +58,7 @@ export async function GET() {
             progressPercent: { lt: 100 },
           },
           {
-            status: { statusCode: 'DELAYED' },
+            status: { statusCode: 'DELAYED_ACT' },
           },
         ],
       },

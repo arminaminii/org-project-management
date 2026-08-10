@@ -519,9 +519,9 @@ function ManagementDetail({ managementId }: { managementId: number }) {
                         <TableCell>
                           <Badge
                             variant={
-                              prog.status?.code === 'COMPLETED' ? 'default' :
-                              prog.status?.code === 'DELAYED' ? 'destructive' :
-                              prog.status?.code === 'IN_PROGRESS' ? 'secondary' : 'outline'
+                              prog.status?.code === 'COMPLETED_PROG' ? 'default' :
+                              prog.status?.code === 'DELAYED_PROG' ? 'destructive' :
+                              prog.status?.code === 'IN_PROGRESS_PROG' ? 'secondary' : 'outline'
                             }
                             className="text-[10px]"
                           >

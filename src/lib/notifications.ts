@@ -80,13 +80,14 @@ export async function generateProgressNotification(
  *
  * Scans for:
  * 1. Programs with end date past and progress < 100 (delay)
- * 2. Milestones within 3 days of end date and not completed
- * 3. Programs that crossed 25/50/75/100% thresholds
+ * 2. Programs with progress significantly behind expected (at-risk)
+ * 3. Milestones within 7 days of end date and not completed
+ * 4. Programs that crossed 25/50/75/100% thresholds
  */
 export async function scanForNotifications(): Promise<number> {
   let count = 0
   const now = new Date()
-  const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
+  const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
 
   // ---- 1. Delayed Programs ----
   // Find programs where plannedEndDate < now and progressPercent < 100
@@ -107,7 +108,7 @@ export async function scanForNotifications(): Promise<number> {
 
   for (const program of delayedPrograms) {
     const statusCode = program.status?.statusCode?.toUpperCase() ?? ''
-    if (statusCode === 'COMPLETED') continue
+    if (statusCode === 'COMPLETED_PROG') continue
 
     const daysDelayed = Math.floor(
       (now.getTime() - program.plannedEndDate!.getTime()) / (1000 * 60 * 60 * 24)
@@ -136,8 +137,63 @@ export async function scanForNotifications(): Promise<number> {
     }
   }
 
-  // ---- 2. Upcoming Milestones ----
-  // Find milestones within 3 days of their planned end date that aren't completed
+  // ---- 2. At-Risk Programs ----
+  // Programs where progress is significantly behind expected based on time elapsed
+  // expectedProgress = (elapsed / total) * 100
+  // atRisk if: actual progress < expected - 20%
+  const inProgressPrograms = await db.program.findMany({
+    where: {
+      isActive: true,
+      deletedAt: null,
+      plannedStartDate: { not: null },
+      plannedEndDate: { not: null, gt: now }, // not yet delayed
+      progressPercent: { lt: 100 },
+    },
+  })
+
+  for (const program of inProgressPrograms) {
+    if (!program.plannedStartDate || !program.plannedEndDate) continue
+
+    const totalDays = Math.ceil(
+      (program.plannedEndDate.getTime() - program.plannedStartDate.getTime()) / (1000 * 60 * 60 * 24)
+    )
+    const elapsedDays = Math.ceil(
+      (now.getTime() - program.plannedStartDate.getTime()) / (1000 * 60 * 60 * 24)
+    )
+
+    if (totalDays <= 0 || elapsedDays <= 0) continue
+
+    const expectedProgress = Math.min(100, (elapsedDays / totalDays) * 100)
+    const progressGap = expectedProgress - program.progressPercent
+
+    // At risk if more than 20% behind expected progress
+    if (progressGap > 20) {
+      // Check if we already sent an at-risk notification recently
+      const existingNotification = await db.notification.findFirst({
+        where: {
+          entityType: 'PROGRAM',
+          entityId: program.programId,
+          title: 'برنامه پرخطر',
+          createdAt: {
+            gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+          },
+        },
+      })
+
+      if (!existingNotification) {
+        await generateAtRiskNotification(
+          program.programId,
+          program.programName,
+          program.progressPercent,
+          expectedProgress
+        )
+        count++
+      }
+    }
+  }
+
+  // ---- 3. Upcoming Milestones (within 7 days) ----
+  // Find milestones within 7 days of their planned end date that aren't completed
   const upcomingMilestones = await db.activity.findMany({
     where: {
       isActive: true,
@@ -145,7 +201,7 @@ export async function scanForNotifications(): Promise<number> {
       isMilestone: true,
       plannedEndDate: {
         gte: now,
-        lte: threeDaysFromNow,
+        lte: sevenDaysFromNow,
       },
       progressPercent: { lt: 100 },
     },
@@ -178,7 +234,7 @@ export async function scanForNotifications(): Promise<number> {
     }
   }
 
-  // ---- 3. Progress Threshold Notifications ----
+  // ---- 4. Progress Threshold Notifications ----
   // Check programs that crossed 25/50/75/100% thresholds
   const PROGRESS_THRESHOLDS = [25, 50, 75, 100]
 
@@ -226,6 +282,29 @@ export async function scanForNotifications(): Promise<number> {
   }
 
   return count
+}
+
+/**
+ * Generate an at-risk notification when a program is significantly behind planned progress.
+ * "برنامه «{programName}» در وضعیت پرخطر قرار دارد (پیشرفت: {progress}%، انتظار: {expectedProgress}%)"
+ */
+export async function generateAtRiskNotification(
+  programId: number,
+  programName: string,
+  progress: number,
+  expectedProgress: number,
+  userId?: number
+): Promise<void> {
+  await db.notification.create({
+    data: {
+      userId: userId ?? DEFAULT_USER_ID,
+      title: 'برنامه پرخطر',
+      message: `برنامه «${programName}» در وضعیت پرخطر قرار دارد (پیشرفت: ${Math.round(progress)}%، انتظار: ${Math.round(expectedProgress)}%)`,
+      type: 'ERROR',
+      entityType: 'PROGRAM',
+      entityId: programId,
+    },
+  })
 }
 
 /**

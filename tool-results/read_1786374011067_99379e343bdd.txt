@@ -1,0 +1,981 @@
+     1→'use client'
+     2→
+     3→import React, { useState, useCallback, useRef } from 'react'
+     4→import { useQuery } from '@tanstack/react-query'
+     5→import { useAppStore } from '@/lib/store'
+     6→import {
+     7→  Card, CardContent, CardDescription, CardHeader, CardTitle,
+     8→} from '@/components/ui/card'
+     9→import { Button } from '@/components/ui/button'
+    10→import { Badge } from '@/components/ui/badge'
+    11→import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+    12→import { Progress } from '@/components/ui/progress'
+    13→import {
+    14→  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+    15→} from '@/components/ui/select'
+    16→import {
+    17→  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+    18→} from '@/components/ui/table'
+    19→import {
+    20→  Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle,
+    21→  ArrowLeft, ArrowRight, Download, FileText, Loader2, FolderOpen,
+    22→  Check, ChevronLeft, ChevronRight,
+    23→} from 'lucide-react'
+    24→
+    25→// ============================================================================
+    26→//  Types
+    27→// ============================================================================
+    28→
+    29→type ImportStep = 'upload' | 'preview' | 'validate' | 'mapping' | 'confirm' | 'result' | 'error'
+    30→
+    31→interface UploadResult {
+    32→  batchId: number
+    33→  sheets: {
+    34→    sheetName: string
+    35→    headerRows: number
+    36→    activityRows: number
+    37→    rawHeaders: { rawId: number; rawProgramTitle: string | null; rawManagerName: string | null; rowNumber: number }[]
+    38→  }[]
+    39→}
+    40→
+    41→interface ValidationResult {
+    42→  valid: boolean
+    43→  warnings: { type: string; message: string; row: number; field: string; suggestion?: string }[]
+    44→  unmatchedOrgs: string[]
+    45→  duplicatePrograms: string[]
+    46→  invalidDates: number[]
+    47→  invalidWeights: number[]
+    48→  summary: {
+    49→    totalRows: number
+    50→    validRows: number
+    51→    warningRows: number
+    52→    errorRows: number
+    53→  }
+    54→}
+    55→
+    56→interface ConfirmResult {
+    57→  imported: {
+    58→    programs: number
+    59→    activities: number
+    60→    timings: number
+    61→  }
+    62→}
+    63→
+    64→// ============================================================================
+    65→//  Component
+    66→// ============================================================================
+    67→
+    68→export default function ImportExcelView() {
+    69→  const [step, setStep] = useState<ImportStep>('upload')
+    70→  const [file, setFile] = useState<File | null>(null)
+    71→  const [isDragging, setIsDragging] = useState(false)
+    72→  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
+    73→  const [validationResult, setValidationResult] = useState<ValidationResult | null>(null)
+    74→  const [confirmResult, setConfirmResult] = useState<ConfirmResult | null>(null)
+    75→  const [orgMappings, setOrgMappings] = useState<Record<string, string>>({})
+    76→  const [isProcessing, setIsProcessing] = useState(false)
+    77→  const [error, setError] = useState<string | null>(null)
+    78→  const [progressValue, setProgressValue] = useState(0)
+    79→  const fileInputRef = useRef<HTMLInputElement>(null)
+    80→
+    81→  // Fetch organizations for mapping dropdown
+    82→  const { data: orgsData } = useQuery({
+    83→    queryKey: ['organizations-for-mapping'],
+    84→    queryFn: () => fetch('/api/organization').then((r) => r.json()),
+    85→    enabled: step === 'mapping',
+    86→  })
+    87→
+    88→  const organizations = orgsData?.organizations || orgsData || []
+    89→
+    90→  // ============================================================================
+    91→  //  File handling
+    92→  // ============================================================================
+    93→
+    94→  const handleFileSelect = useCallback((selectedFile: File) => {
+    95→    const name = selectedFile.name.toLowerCase()
+    96→    if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
+    97→      setFile(selectedFile)
+    98→      setError(null)
+    99→    } else {
+   100→      setError('فقط فایل‌های Excel (.xlsx, .xls) مجاز هستند')
+   101→    }
+   102→  }, [])
+   103→
+   104→  const handleDragOver = useCallback((e: React.DragEvent) => {
+   105→    e.preventDefault()
+   106→    setIsDragging(true)
+   107→  }, [])
+   108→
+   109→  const handleDragLeave = useCallback((e: React.DragEvent) => {
+   110→    e.preventDefault()
+   111→    setIsDragging(false)
+   112→  }, [])
+   113→
+   114→  const handleDrop = useCallback((e: React.DragEvent) => {
+   115→    e.preventDefault()
+   116→    setIsDragging(false)
+   117→    const droppedFile = e.dataTransfer.files[0]
+   118→    if (droppedFile) handleFileSelect(droppedFile)
+   119→  }, [handleFileSelect])
+   120→
+   121→  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+   122→    const selectedFile = e.target.files?.[0]
+   123→    if (selectedFile) handleFileSelect(selectedFile)
+   124→  }, [handleFileSelect])
+   125→
+   126→  // ============================================================================
+   127→  //  Upload
+   128→  // ============================================================================
+   129→
+   130→  const handleUpload = async () => {
+   131→    if (!file) return
+   132→    setIsProcessing(true)
+   133→    setError(null)
+   134→    setProgressValue(20)
+   135→
+   136→    try {
+   137→      const formData = new FormData()
+   138→      formData.append('file', file)
+   139→
+   140→      const response = await fetch('/api/import/upload', {
+   141→        method: 'POST',
+   142→        body: formData,
+   143→      })
+   144→
+   145→      setProgressValue(60)
+   146→
+   147→      if (!response.ok) {
+   148→        const errData = await response.json()
+   149→        throw new Error(errData.error || 'خطا در بارگذاری فایل')
+   150→      }
+   151→
+   152→      const data: UploadResult = await response.json()
+   153→      setUploadResult(data)
+   154→      setProgressValue(100)
+   155→      setStep('preview')
+   156→    } catch (err) {
+   157→      setError(err instanceof Error ? err.message : 'خطا در بارگذاری')
+   158→      setStep('error')
+   159→    } finally {
+   160→      setIsProcessing(false)
+   161→      setProgressValue(0)
+   162→    }
+   163→  }
+   164→
+   165→  // ============================================================================
+   166→  //  Validate
+   167→  // ============================================================================
+   168→
+   169→  const handleValidate = async () => {
+   170→    if (!uploadResult) return
+   171→    setIsProcessing(true)
+   172→    setError(null)
+   173→    setProgressValue(30)
+   174→
+   175→    try {
+   176→      const response = await fetch('/api/import/validate', {
+   177→        method: 'POST',
+   178→        headers: { 'Content-Type': 'application/json' },
+   179→        body: JSON.stringify({ batchId: uploadResult.batchId }),
+   180→      })
+   181→
+   182→      setProgressValue(70)
+   183→
+   184→      if (!response.ok) {
+   185→        const errData = await response.json()
+   186→        throw new Error(errData.error || 'خطا در اعتبارسنجی')
+   187→      }
+   188→
+   189→      const data: ValidationResult = await response.json()
+   190→      setValidationResult(data)
+   191→      setProgressValue(100)
+   192→
+   193→      // If there are unmatched orgs, go to mapping step
+   194→      if (data.unmatchedOrgs.length > 0) {
+   195→        setStep('mapping')
+   196→      } else if (data.valid) {
+   197→        setStep('confirm')
+   198→      } else {
+   199→        setStep('validate')
+   200→      }
+   201→    } catch (err) {
+   202→      setError(err instanceof Error ? err.message : 'خطا در اعتبارسنجی')
+   203→      setStep('error')
+   204→    } finally {
+   205→      setIsProcessing(false)
+   206→      setProgressValue(0)
+   207→    }
+   208→  }
+   209→
+   210→  // ============================================================================
+   211→  //  Confirm Import
+   212→  // ============================================================================
+   213→
+   214→  const handleConfirm = async () => {
+   215→    if (!uploadResult) return
+   216→    setIsProcessing(true)
+   217→    setError(null)
+   218→    setProgressValue(10)
+   219→
+   220→    try {
+   221→      // Convert orgMappings from string values to number
+   222→      const numericMappings: Record<string, number> = {}
+   223→      for (const [key, value] of Object.entries(orgMappings)) {
+   224→        if (value) numericMappings[key] = parseInt(value, 10)
+   225→      }
+   226→
+   227→      setProgressValue(30)
+   228→
+   229→      const response = await fetch('/api/import/confirm', {
+   230→        method: 'POST',
+   231→        headers: { 'Content-Type': 'application/json' },
+   232→        body: JSON.stringify({
+   233→          batchId: uploadResult.batchId,
+   234→          mappings: numericMappings,
+   235→        }),
+   236→      })
+   237→
+   238→      setProgressValue(70)
+   239→
+   240→      if (!response.ok) {
+   241→        const errData = await response.json()
+   242→        throw new Error(errData.error || 'خطا در ثبت نهایی')
+   243→      }
+   244→
+   245→      const data: ConfirmResult = await response.json()
+   246→      setConfirmResult(data)
+   247→      setProgressValue(100)
+   248→      setStep('result')
+   249→    } catch (err) {
+   250→      setError(err instanceof Error ? err.message : 'خطا در ثبت نهایی')
+   251→      setStep('error')
+   252→    } finally {
+   253→      setIsProcessing(false)
+   254→      setProgressValue(0)
+   255→    }
+   256→  }
+   257→
+   258→  // ============================================================================
+   259→  //  Export handlers
+   260→  // ============================================================================
+   261→
+   262→  const handleExport = (type: string, format: string) => {
+   263→    window.open(`/api/export/${format}?type=${type}`, '_blank')
+   264→  }
+   265→
+   266→  // ============================================================================
+   267→  //  Reset
+   268→  // ============================================================================
+   269→
+   270→  const handleReset = () => {
+   271→    setStep('upload')
+   272→    setFile(null)
+   273→    setUploadResult(null)
+   274→    setValidationResult(null)
+   275→    setConfirmResult(null)
+   276→    setOrgMappings({})
+   277→    setError(null)
+   278→    setIsProcessing(false)
+   279→    setProgressValue(0)
+   280→  }
+   281→
+   282→  // ============================================================================
+   283→  //  Step indicator
+   284→  // ============================================================================
+   285→
+   286→  const steps: { key: ImportStep; label: string }[] = [
+   287→    { key: 'upload', label: 'بارگذاری' },
+   288→    { key: 'preview', label: 'پیش‌نمایش' },
+   289→    { key: 'validate', label: 'اعتبارسنجی' },
+   290→    { key: 'mapping', label: 'نگاشت' },
+   291→    { key: 'confirm', label: 'تأیید' },
+   292→    { key: 'result', label: 'نتیجه' },
+   293→  ]
+   294→
+   295→  const currentStepIndex = steps.findIndex((s) => s.key === step)
+   296→
+   297→  // ============================================================================
+   298→  //  Render
+   299→  // ============================================================================
+   300→
+   301→  return (
+   302→    <div className="space-y-6" dir="rtl">
+   303→      {/* Header */}
+   304→      <div className="flex items-center justify-between">
+   305→        <div>
+   306→          <h2 className="text-2xl font-bold">ورود و خروج Excel</h2>
+   307→          <p className="text-muted-foreground mt-1">
+   308→            وارد کردن داده‌ها از فایل Excel و خروج گرفتن گزارش‌ها
+   309→          </p>
+   310→        </div>
+   311→        <Button variant="outline" onClick={handleReset} className="gap-2">
+   312→          <ArrowLeft className="w-4 h-4" />
+   313→          شروع مجدد
+   314→        </Button>
+   315→      </div>
+   316→
+   317→      {/* Two-column layout: Import + Export */}
+   318→      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+   319→        {/* Import Section - 2 cols */}
+   320→        <div className="lg:col-span-2 space-y-4">
+   321→          {/* Step Indicator */}
+   322→          <Card>
+   323→            <CardContent className="p-4">
+   324→              <div className="flex items-center justify-between">
+   325→                {steps.map((s, i) => (
+   326→                  <div key={s.key} className="flex items-center">
+   327→                    <div
+   328→                      className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium transition-colors
+   329→                        ${i < currentStepIndex ? 'bg-emerald-500 text-white' : ''}
+   330→                        ${i === currentStepIndex ? 'bg-primary text-primary-foreground' : ''}
+   331→                        ${i > currentStepIndex ? 'bg-muted text-muted-foreground' : ''}
+   332→                      `}
+   333→                    >
+   334→                      {i < currentStepIndex ? <Check className="w-4 h-4" /> : i + 1}
+   335→                    </div>
+   336→                    <span className="text-xs mr-2 hidden sm:inline">{s.label}</span>
+   337→                    {i < steps.length - 1 && (
+   338→                      <div className={`w-8 h-0.5 mx-2 ${i < currentStepIndex ? 'bg-emerald-500' : 'bg-muted'}`} />
+   339→                    )}
+   340→                  </div>
+   341→                ))}
+   342→              </div>
+   343→            </CardContent>
+   344→          </Card>
+   345→
+   346→          {/* Progress bar */}
+   347→          {isProcessing && (
+   348→            <Card>
+   349→              <CardContent className="p-4">
+   350→                <div className="flex items-center gap-3">
+   351→                  <Loader2 className="w-5 h-5 animate-spin text-primary" />
+   352→                  <div className="flex-1">
+   353→                    <Progress value={progressValue} className="h-2" />
+   354→                  </div>
+   355→                  <span className="text-sm text-muted-foreground">{progressValue}%</span>
+   356→                </div>
+   357→              </CardContent>
+   358→            </Card>
+   359→          )}
+   360→
+   361→          {/* Error State */}
+   362→          {step === 'error' && error && (
+   363→            <Alert variant="destructive">
+   364→              <XCircle className="w-4 h-4" />
+   365→              <AlertTitle>خطا</AlertTitle>
+   366→              <AlertDescription>{error}</AlertDescription>
+   367→            </Alert>
+   368→          )}
+   369→
+   370→          {/* ===== Step 1: Upload ===== */}
+   371→          {step === 'upload' && (
+   372→            <Card>
+   373→              <CardHeader>
+   374→                <CardTitle className="flex items-center gap-2">
+   375→                  <Upload className="w-5 h-5" />
+   376→                  بارگذاری فایل Excel
+   377→                </CardTitle>
+   378→                <CardDescription>
+   379→                  فایل Excel شامل داده‌های برنامه‌ها و فعالیت‌ها را بارگذاری کنید
+   380→                </CardDescription>
+   381→              </CardHeader>
+   382→              <CardContent>
+   383→                <div
+   384→                  className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer
+   385→                    ${isDragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25 hover:border-primary/50'}
+   386→                  `}
+   387→                  onDragOver={handleDragOver}
+   388→                  onDragLeave={handleDragLeave}
+   389→                  onDrop={handleDrop}
+   390→                  onClick={() => fileInputRef.current?.click()}
+   391→                >
+   392→                  <input
+   393→                    ref={fileInputRef}
+   394→                    type="file"
+   395→                    accept=".xlsx,.xls"
+   396→                    className="hidden"
+   397→                    onChange={handleInputChange}
+   398→                  />
+   399→                  <FileSpreadsheet className="w-12 h-12 mx-auto text-muted-foreground mb-3" />
+   400→                  <p className="text-sm text-muted-foreground">
+   401→                    فایل Excel را اینجا بکشید و رها کنید یا کلیک کنید
+   402→                  </p>
+   403→                  <p className="text-xs text-muted-foreground mt-1">
+   404→                    فرمت‌های مجاز: .xlsx, .xls
+   405→                  </p>
+   406→                </div>
+   407→
+   408→                {file && (
+   409→                  <div className="mt-4 flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+   410→                    <div className="flex items-center gap-3">
+   411→                      <FileSpreadsheet className="w-5 h-5 text-primary" />
+   412→                      <div>
+   413→                        <p className="text-sm font-medium">{file.name}</p>
+   414→                        <p className="text-xs text-muted-foreground">
+   415→                          {(file.size / 1024).toFixed(1)} کیلوبایت
+   416→                        </p>
+   417→                      </div>
+   418→                    </div>
+   419→                    <Button onClick={handleUpload} disabled={isProcessing} className="gap-2">
+   420→                      {isProcessing ? (
+   421→                        <>
+   422→                          <Loader2 className="w-4 h-4 animate-spin" />
+   423→                          در حال بارگذاری...
+   424→                        </>
+   425→                      ) : (
+   426→                        <>
+   427→                          <Upload className="w-4 h-4" />
+   428→                          بارگذاری
+   429→                        </>
+   430→                      )}
+   431→                    </Button>
+   432→                  </div>
+   433→                )}
+   434→              </CardContent>
+   435→            </Card>
+   436→          )}
+   437→
+   438→          {/* ===== Step 2: Preview ===== */}
+   439→          {step === 'preview' && uploadResult && (
+   440→            <Card>
+   441→              <CardHeader>
+   442→                <CardTitle className="flex items-center gap-2">
+   443→                  <FolderOpen className="w-5 h-5" />
+   444→                  پیش‌نمایش داده‌ها
+   445→                </CardTitle>
+   446→                <CardDescription>
+   447→                  مرور داده‌های استخراج‌شده قبل از اعتبارسنجی
+   448→                </CardDescription>
+   449→              </CardHeader>
+   450→              <CardContent className="space-y-4">
+   451→                <Table>
+   452→                  <TableHeader>
+   453→                    <TableRow>
+   454→                      <TableHead>نام شیت</TableHead>
+   455→                      <TableHead className="text-center">ردیف‌های هدر</TableHead>
+   456→                      <TableHead className="text-center">ردیف‌های فعالیت</TableHead>
+   457→                      <TableHead className="text-center">مجموع</TableHead>
+   458→                    </TableRow>
+   459→                  </TableHeader>
+   460→                  <TableBody>
+   461→                    {uploadResult.sheets.map((sheet) => (
+   462→                      <TableRow key={sheet.sheetName}>
+   463→                        <TableCell className="font-medium">{sheet.sheetName}</TableCell>
+   464→                        <TableCell className="text-center">
+   465→                          <Badge variant="secondary">{sheet.headerRows}</Badge>
+   466→                        </TableCell>
+   467→                        <TableCell className="text-center">
+   468→                          <Badge variant="secondary">{sheet.activityRows}</Badge>
+   469→                        </TableCell>
+   470→                        <TableCell className="text-center">
+   471→                          <Badge>{sheet.headerRows + sheet.activityRows}</Badge>
+   472→                        </TableCell>
+   473→                      </TableRow>
+   474→                    ))}
+   475→                  </TableBody>
+   476→                </Table>
+   477→
+   478→                {/* Raw headers preview */}
+   479→                {uploadResult.sheets.some((s) => s.rawHeaders.length > 0) && (
+   480→                  <div className="mt-4">
+   481→                    <h4 className="text-sm font-medium mb-2">برنامه‌های شناسایی‌شده:</h4>
+   482→                    <div className="max-h-48 overflow-y-auto space-y-1">
+   483→                      {uploadResult.sheets.flatMap((s) => s.rawHeaders).map((h) => (
+   484→                        <div key={h.rawId} className="flex items-center gap-2 text-sm p-2 bg-muted/30 rounded">
+   485→                          <span className="text-muted-foreground">ردیف {h.rowNumber}:</span>
+   486→                          <span className="font-medium">{h.rawProgramTitle || 'بدون عنوان'}</span>
+   487→                          {h.rawManagerName && (
+   488→                            <Badge variant="outline" className="text-xs">{h.rawManagerName}</Badge>
+   489→                          )}
+   490→                        </div>
+   491→                      ))}
+   492→                    </div>
+   493→                  </div>
+   494→                )}
+   495→
+   496→                <div className="flex items-center justify-between pt-4">
+   497→                  <Button variant="outline" onClick={() => setStep('upload')} className="gap-2">
+   498→                    <ChevronRight className="w-4 h-4" />
+   499→                    بازگشت
+   500→                  </Button>
+   501→                  <Button onClick={handleValidate} disabled={isProcessing} className="gap-2">
+   502→                    {isProcessing ? (
+   503→                      <>
+   504→                        <Loader2 className="w-4 h-4 animate-spin" />
+   505→                        در حال اعتبارسنجی...
+   506→                      </>
+   507→                    ) : (
+   508→                      <>
+   509→                        <CheckCircle2 className="w-4 h-4" />
+   510→                        اعتبارسنجی
+   511→                      </>
+   512→                    )}
+   513→                  </Button>
+   514→                </div>
+   515→              </CardContent>
+   516→            </Card>
+   517→          )}
+   518→
+   519→          {/* ===== Step 3: Validate Results ===== */}
+   520→          {step === 'validate' && validationResult && (
+   521→            <Card>
+   522→              <CardHeader>
+   523→                <CardTitle className="flex items-center gap-2">
+   524→                  {validationResult.valid ? (
+   525→                    <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+   526→                  ) : (
+   527→                    <XCircle className="w-5 h-5 text-destructive" />
+   528→                  )}
+   529→                  نتیجه اعتبارسنجی
+   530→                </CardTitle>
+   531→              </CardHeader>
+   532→              <CardContent className="space-y-4">
+   533→                {/* Summary */}
+   534→                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+   535→                  <div className="p-3 bg-muted/50 rounded-lg text-center">
+   536→                    <div className="text-lg font-bold">{validationResult.summary.totalRows}</div>
+   537→                    <div className="text-xs text-muted-foreground">مجموع ردیف‌ها</div>
+   538→                  </div>
+   539→                  <div className="p-3 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg text-center">
+   540→                    <div className="text-lg font-bold text-emerald-600">✅ {validationResult.summary.validRows}</div>
+   541→                    <div className="text-xs text-muted-foreground">ردیف‌های معتبر</div>
+   542→                  </div>
+   543→                  <div className="p-3 bg-amber-50 dark:bg-amber-500/10 rounded-lg text-center">
+   544→                    <div className="text-lg font-bold text-amber-600">⚠️ {validationResult.summary.warningRows}</div>
+   545→                    <div className="text-xs text-muted-foreground">هشدارها</div>
+   546→                  </div>
+   547→                  <div className="p-3 bg-red-50 dark:bg-red-500/10 rounded-lg text-center">
+   548→                    <div className="text-lg font-bold text-red-600">❌ {validationResult.summary.errorRows}</div>
+   549→                    <div className="text-xs text-muted-foreground">خطاها</div>
+   550→                  </div>
+   551→                </div>
+   552→
+   553→                {/* Warnings list */}
+   554→                {validationResult.warnings.length > 0 && (
+   555→                  <div className="max-h-64 overflow-y-auto space-y-2">
+   556→                    <h4 className="text-sm font-medium">هشدارها و خطاها:</h4>
+   557→                    {validationResult.warnings.map((w, i) => (
+   558→                      <div
+   559→                        key={i}
+   560→                        className={`flex items-start gap-2 p-2 rounded text-sm ${
+   561→                          w.type.includes('INVALID') ? 'bg-red-50 dark:bg-red-500/10' : 'bg-amber-50 dark:bg-amber-500/10'
+   562→                        }`}
+   563→                      >
+   564→                        {w.type.includes('INVALID') ? (
+   565→                          <XCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+   566→                        ) : (
+   567→                          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+   568→                        )}
+   569→                        <div>
+   570→                          <span className="text-muted-foreground ml-1">[ردیف {w.row}]</span>
+   571→                          {w.message}
+   572→                          {w.suggestion && (
+   573→                            <span className="text-emerald-600 mr-1">→ پیشنهاد: {w.suggestion}</span>
+   574→                          )}
+   575→                        </div>
+   576→                      </div>
+   577→                    ))}
+   578→                  </div>
+   579→                )}
+   580→
+   581→                <div className="flex items-center justify-between pt-4">
+   582→                  <Button variant="outline" onClick={() => setStep('preview')} className="gap-2">
+   583→                    <ChevronRight className="w-4 h-4" />
+   584→                    بازگشت
+   585→                  </Button>
+   586→                  {!validationResult.valid && validationResult.summary.errorRows > 0 ? (
+   587→                    <p className="text-sm text-destructive">
+   588→                      لطفاً خطاهای بالا را اصلاح کنید و مجدداً بارگذاری کنید
+   589→                    </p>
+   590→                  ) : (
+   591→                    <Button onClick={() => setStep('confirm')} className="gap-2">
+   592→                      <ChevronLeft className="w-4 h-4" />
+   593→                      ادامه با هشدارها
+   594→                    </Button>
+   595→                  )}
+   596→                </div>
+   597→              </CardContent>
+   598→            </Card>
+   599→          )}
+   600→
+   601→          {/* ===== Step 4: Mapping ===== */}
+   602→          {step === 'mapping' && validationResult && (
+   603→            <Card>
+   604→              <CardHeader>
+   605→                <CardTitle className="flex items-center gap-2">
+   606→                  <AlertTriangle className="w-5 h-5 text-amber-500" />
+   607→                  نگاشت سازمان‌ها
+   608→                </CardTitle>
+   609→                <CardDescription>
+   610→                  سازمان‌های شناسایی‌نشده را به سازمان‌های موجود نگاشت دهید
+   611→                </CardDescription>
+   612→              </CardHeader>
+   613→              <CardContent className="space-y-4">
+   614→                {validationResult.unmatchedOrgs.length > 0 ? (
+   615→                  <div className="space-y-3">
+   616→                    {validationResult.unmatchedOrgs.map((orgName) => (
+   617→                      <div key={orgName} className="flex items-center gap-3 p-3 bg-muted/30 rounded-lg">
+   618→                        <div className="flex-1">
+   619→                          <p className="text-sm font-medium">{orgName}</p>
+   620→                          <p className="text-xs text-muted-foreground">
+   621→                            در سیستم یافت نشد
+   622→                            {validationResult.warnings.find((w) => w.message.includes(orgName))?.suggestion && (
+   623→                              <span className="text-emerald-600">
+   624→                                {' '}← پیشنهاد: {validationResult.warnings.find((w) => w.message.includes(orgName))?.suggestion}
+   625→                              </span>
+   626→                            )}
+   627→                          </p>
+   628→                        </div>
+   629→                        <Select
+   630→                          value={orgMappings[orgName] || ''}
+   631→                          onValueChange={(value) =>
+   632→                            setOrgMappings((prev) => ({ ...prev, [orgName]: value }))
+   633→                          }
+   634→                        >
+   635→                          <SelectTrigger className="w-64">
+   636→                            <SelectValue placeholder="انتخاب سازمان..." />
+   637→                          </SelectTrigger>
+   638→                          <SelectContent>
+   639→                            {Array.isArray(organizations) && organizations.map((org: { organizationId: number; organizationName: string }) => (
+   640→                              <SelectItem key={org.organizationId} value={String(org.organizationId)}>
+   641→                                {org.organizationName}
+   642→                              </SelectItem>
+   643→                            ))}
+   644→                          </SelectContent>
+   645→                        </Select>
+   646→                      </div>
+   647→                    ))}
+   648→                  </div>
+   649→                ) : (
+   650→                  <p className="text-sm text-muted-foreground">همه سازمان‌ها شناسایی شدند</p>
+   651→                )}
+   652→
+   653→                {/* Also show duplicate warnings */}
+   654→                {validationResult.duplicatePrograms.length > 0 && (
+   655→                  <div className="mt-4">
+   656→                    <h4 className="text-sm font-medium mb-2 flex items-center gap-2">
+   657→                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+   658→                      برنامه‌های تکراری:
+   659→                    </h4>
+   660→                    <div className="space-y-1">
+   661→                      {validationResult.duplicatePrograms.map((dup) => (
+   662→                        <div key={dup} className="text-sm p-2 bg-amber-50 dark:bg-amber-500/10 rounded">
+   663→                          {dup}
+   664→                        </div>
+   665→                      ))}
+   666→                    </div>
+   667→                  </div>
+   668→                )}
+   669→
+   670→                <div className="flex items-center justify-between pt-4">
+   671→                  <Button variant="outline" onClick={() => setStep('preview')} className="gap-2">
+   672→                    <ChevronRight className="w-4 h-4" />
+   673→                    بازگشت
+   674→                  </Button>
+   675→                  <Button onClick={() => setStep('confirm')} className="gap-2">
+   676→                    <ChevronLeft className="w-4 h-4" />
+   677→                    ادامه
+   678→                  </Button>
+   679→                </div>
+   680→              </CardContent>
+   681→            </Card>
+   682→          )}
+   683→
+   684→          {/* ===== Step 5: Confirm ===== */}
+   685→          {step === 'confirm' && (
+   686→            <Card>
+   687→              <CardHeader>
+   688→                <CardTitle className="flex items-center gap-2">
+   689→                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+   690→                  تأیید ورود داده‌ها
+   691→                </CardTitle>
+   692→                <CardDescription>
+   693→                  مرور خلاصه و تأیید نهایی ورود داده‌ها
+   694→                </CardDescription>
+   695→              </CardHeader>
+   696→              <CardContent className="space-y-4">
+   697→                <div className="p-4 bg-muted/30 rounded-lg space-y-2">
+   698→                  <h4 className="text-sm font-medium mb-3">خلاصه ورود:</h4>
+   699→                  {uploadResult && (
+   700→                    <div className="grid grid-cols-2 gap-2 text-sm">
+   701→                      <span className="text-muted-foreground">فایل:</span>
+   702→                      <span className="font-medium">{file?.name}</span>
+   703→                      <span className="text-muted-foreground">تعداد شیت‌ها:</span>
+   704→                      <span className="font-medium">{uploadResult.sheets.length}</span>
+   705→                      <span className="text-muted-foreground">مجموع ردیف‌ها:</span>
+   706→                      <span className="font-medium">
+   707→                        {uploadResult.sheets.reduce(
+   708→                          (acc, s) => acc + s.headerRows + s.activityRows,
+   709→                          0
+   710→                        )}
+   711→                      </span>
+   712→                    </div>
+   713→                  )}
+   714→                  {validationResult && (
+   715→                    <div className="grid grid-cols-2 gap-2 text-sm mt-2">
+   716→                      <span className="text-muted-foreground">ردیف‌های معتبر:</span>
+   717→                      <span className="font-medium text-emerald-600">{validationResult.summary.validRows}</span>
+   718→                      <span className="text-muted-foreground">هشدارها:</span>
+   719→                      <span className="font-medium text-amber-600">{validationResult.summary.warningRows}</span>
+   720→                      <span className="text-muted-foreground">نگاشت سازمان‌ها:</span>
+   721→                      <span className="font-medium">{Object.keys(orgMappings).length}</span>
+   722→                    </div>
+   723→                  )}
+   724→                </div>
+   725→
+   726→                <div className="flex items-center justify-between pt-4">
+   727→                  <Button
+   728→                    variant="outline"
+   729→                    onClick={() =>
+   730→                      validationResult?.unmatchedOrgs.length
+   731→                        ? setStep('mapping')
+   732→                        : setStep('preview')
+   733→                    }
+   734→                    className="gap-2"
+   735→                  >
+   736→                    <ChevronRight className="w-4 h-4" />
+   737→                    بازگشت
+   738→                  </Button>
+   739→                  <Button
+   740→                    onClick={handleConfirm}
+   741→                    disabled={isProcessing}
+   742→                    className="gap-2"
+   743→                  >
+   744→                    {isProcessing ? (
+   745→                      <>
+   746→                        <Loader2 className="w-4 h-4 animate-spin" />
+   747→                        در حال ورود داده‌ها...
+   748→                      </>
+   749→                    ) : (
+   750→                      <>
+   751→                        <Check className="w-4 h-4" />
+   752→                        تأیید و ورود
+   753→                      </>
+   754→                    )}
+   755→                  </Button>
+   756→                </div>
+   757→              </CardContent>
+   758→            </Card>
+   759→          )}
+   760→
+   761→          {/* ===== Step 6: Result ===== */}
+   762→          {step === 'result' && confirmResult && (
+   763→            <Card>
+   764→              <CardHeader>
+   765→                <CardTitle className="flex items-center gap-2">
+   766→                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+   767→                  ورود داده‌ها با موفقیت انجام شد
+   768→                </CardTitle>
+   769→              </CardHeader>
+   770→              <CardContent className="space-y-4">
+   771→                <div className="grid grid-cols-3 gap-4">
+   772→                  <div className="p-4 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg text-center">
+   773→                    <div className="text-2xl font-bold text-emerald-600">
+   774→                      {confirmResult.imported.programs}
+   775→                    </div>
+   776→                    <div className="text-sm text-muted-foreground mt-1">برنامه ایجاد شد</div>
+   777→                  </div>
+   778→                  <div className="p-4 bg-sky-50 dark:bg-sky-500/10 rounded-lg text-center">
+   779→                    <div className="text-2xl font-bold text-sky-600">
+   780→                      {confirmResult.imported.activities}
+   781→                    </div>
+   782→                    <div className="text-sm text-muted-foreground mt-1">فعالیت ایجاد شد</div>
+   783→                  </div>
+   784→                  <div className="p-4 bg-violet-50 dark:bg-violet-500/10 rounded-lg text-center">
+   785→                    <div className="text-2xl font-bold text-violet-600">
+   786→                      {confirmResult.imported.timings}
+   787→                    </div>
+   788→                    <div className="text-sm text-muted-foreground mt-1">زمان‌بندی ایجاد شد</div>
+   789→                  </div>
+   790→                </div>
+   791→
+   792→                <div className="flex items-center justify-between pt-4">
+   793→                  <Button variant="outline" onClick={handleReset} className="gap-2">
+   794→                    <Upload className="w-4 h-4" />
+   795→                    ورود فایل جدید
+   796→                  </Button>
+   797→                  <Button
+   798→                    onClick={() => {
+   799→                      // Navigate to programs view via store
+   800→                      useAppStore.getState().setCurrentView('programs')
+   801→                    }}
+   802→                    className="gap-2"
+   803→                  >
+   804→                    <FolderOpen className="w-4 h-4" />
+   805→                    مشاهده برنامه‌ها
+   806→                  </Button>
+   807→                </div>
+   808→              </CardContent>
+   809→            </Card>
+   810→          )}
+   811→        </div>
+   812→
+   813→        {/* Export Section - 1 col */}
+   814→        <div className="space-y-4">
+   815→          <Card>
+   816→            <CardHeader>
+   817→              <CardTitle className="flex items-center gap-2">
+   818→                <Download className="w-5 h-5" />
+   819→                خروج گرفتن
+   820→              </CardTitle>
+   821→              <CardDescription>
+   822→                خروج گرفتن داده‌ها در فرمت‌های مختلف
+   823→              </CardDescription>
+   824→            </CardHeader>
+   825→            <CardContent className="space-y-3">
+   826→              {/* Programs Export */}
+   827→              <div className="space-y-2">
+   828→                <h4 className="text-sm font-medium">برنامه‌ها</h4>
+   829→                <div className="flex gap-2">
+   830→                  <Button
+   831→                    variant="outline"
+   832→                    size="sm"
+   833→                    className="flex-1 gap-1"
+   834→                    onClick={() => handleExport('programs', 'excel')}
+   835→                  >
+   836→                    <FileSpreadsheet className="w-3.5 h-3.5" />
+   837→                    Excel
+   838→                  </Button>
+   839→                  <Button
+   840→                    variant="outline"
+   841→                    size="sm"
+   842→                    className="flex-1 gap-1"
+   843→                    onClick={() => handleExport('programs', 'csv')}
+   844→                  >
+   845→                    <FileText className="w-3.5 h-3.5" />
+   846→                    CSV
+   847→                  </Button>
+   848→                </div>
+   849→              </div>
+   850→
+   851→              {/* Activities Export */}
+   852→              <div className="space-y-2">
+   853→                <h4 className="text-sm font-medium">فعالیت‌ها</h4>
+   854→                <div className="flex gap-2">
+   855→                  <Button
+   856→                    variant="outline"
+   857→                    size="sm"
+   858→                    className="flex-1 gap-1"
+   859→                    onClick={() => handleExport('activities', 'excel')}
+   860→                  >
+   861→                    <FileSpreadsheet className="w-3.5 h-3.5" />
+   862→                    Excel
+   863→                  </Button>
+   864→                  <Button
+   865→                    variant="outline"
+   866→                    size="sm"
+   867→                    className="flex-1 gap-1"
+   868→                    onClick={() => handleExport('activities', 'csv')}
+   869→                  >
+   870→                    <FileText className="w-3.5 h-3.5" />
+   871→                    CSV
+   872→                  </Button>
+   873→                </div>
+   874→              </div>
+   875→
+   876→              {/* Delayed Export */}
+   877→              <div className="space-y-2">
+   878→                <h4 className="text-sm font-medium">تأخیرها</h4>
+   879→                <div className="flex gap-2">
+   880→                  <Button
+   881→                    variant="outline"
+   882→                    size="sm"
+   883→                    className="flex-1 gap-1"
+   884→                    onClick={() => handleExport('delayed', 'excel')}
+   885→                  >
+   886→                    <FileSpreadsheet className="w-3.5 h-3.5" />
+   887→                    Excel
+   888→                  </Button>
+   889→                  <Button
+   890→                    variant="outline"
+   891→                    size="sm"
+   892→                    className="flex-1 gap-1"
+   893→                    onClick={() => handleExport('delayed', 'csv')}
+   894→                  >
+   895→                    <FileText className="w-3.5 h-3.5" />
+   896→                    CSV
+   897→                  </Button>
+   898→                </div>
+   899→              </div>
+   900→
+   901→              {/* Performance Export */}
+   902→              <div className="space-y-2">
+   903→                <h4 className="text-sm font-medium">عملکرد</h4>
+   904→                <div className="flex gap-2">
+   905→                  <Button
+   906→                    variant="outline"
+   907→                    size="sm"
+   908→                    className="flex-1 gap-1"
+   909→                    onClick={() => handleExport('performance', 'excel')}
+   910→                  >
+   911→                    <FileSpreadsheet className="w-3.5 h-3.5" />
+   912→                    Excel
+   913→                  </Button>
+   914→                  <Button
+   915→                    variant="outline"
+   916→                    size="sm"
+   917→                    className="flex-1 gap-1"
+   918→                    onClick={() => handleExport('performance', 'csv')}
+   919→                  >
+   920→                    <FileText className="w-3.5 h-3.5" />
+   921→                    CSV
+   922→                  </Button>
+   923→                </div>
+   924→              </div>
+   925→
+   926→              {/* PDF Export (stub) */}
+   927→              <div className="pt-2 border-t border-border">
+   928→                <Button
+   929→                  variant="outline"
+   930→                  size="sm"
+   931→                  className="w-full gap-2"
+   932→                  onClick={() => handleExport('programs', 'pdf')}
+   933→                >
+   934→                  <FileText className="w-4 h-4" />
+   935→                  خروج PDF (به‌زودی)
+   936→                </Button>
+   937→              </div>
+   938→            </CardContent>
+   939→          </Card>
+   940→
+   941→          {/* Quick Stats */}
+   942→          <Card>
+   943→            <CardHeader className="pb-2">
+   944→              <CardTitle className="text-sm">آخرین ورودها</CardTitle>
+   945→            </CardHeader>
+   946→            <CardContent>
+   947→              <ImportHistory />
+   948→            </CardContent>
+   949→          </Card>
+   950→        </div>
+   951→      </div>
+   952→    </div>
+   953→  )
+   954→}
+   955→
+   956→// ============================================================================
+   957→//  Import History Component
+   958→// ============================================================================
+   959→
+   960→function ImportHistory() {
+   961→  const { data, isLoading } = useQuery({
+   962→    queryKey: ['import-batches'],
+   963→    queryFn: () => fetch('/api/import/upload').then(() => null).catch(() => null),
+   964→    // Since we don't have a GET endpoint, just show a placeholder
+   965→    enabled: false,
+   966→  })
+   967→
+   968→  void data
+   969→  void isLoading
+   970→
+   971→  return (
+   972→    <div className="text-sm text-muted-foreground space-y-2">
+   973→      <p className="text-xs">تاریخچه ورود در اینجا نمایش داده خواهد شد</p>
+   974→      <div className="flex items-center gap-2 p-2 bg-muted/30 rounded">
+   975→        <FileSpreadsheet className="w-4 h-4 text-muted-foreground" />
+   976→        <span className="text-xs">هنوز ورودی ثبت نشده است</span>
+   977→      </div>
+   978→    </div>
+   979→  )
+   980→}
+   981→

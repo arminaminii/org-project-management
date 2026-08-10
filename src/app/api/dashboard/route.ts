@@ -17,13 +17,13 @@ export async function GET() {
 
     const totalPrograms = programs.length
     const activePrograms = programs.filter(
-      (p) => p.status?.statusCode === 'IN_PROGRESS'
+      (p) => p.status?.statusCode === 'IN_PROGRESS_PROG'
     ).length
     const completedPrograms = programs.filter(
-      (p) => p.status?.statusCode === 'COMPLETED'
+      (p) => p.status?.statusCode === 'COMPLETED_PROG'
     ).length
     const delayedPrograms = programs.filter(
-      (p) => p.status?.statusCode === 'DELAYED'
+      (p) => p.status?.statusCode === 'DELAYED_PROG'
     ).length
 
     // Weighted average progress across all programs
@@ -52,7 +52,7 @@ export async function GET() {
     })
     const totalActivities = allActivities.length
     const delayedActivities = allActivities.filter(
-      (a) => a.status?.statusCode === 'DELAYED'
+      (a) => a.status?.statusCode === 'DELAYED_ACT'
     ).length
 
     // Upcoming milestones (future milestone activities)

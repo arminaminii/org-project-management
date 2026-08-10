@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { Providers } from "@/components/providers";
+import AuthGuard from "@/components/auth-guard";
 
 export const metadata: Metadata = {
   title: "سامانه مدیریت برنامه‌ها و پروژه‌های سازمان",
@@ -17,7 +18,9 @@ export default function RootLayout({
     <html lang="fa" dir="rtl" suppressHydrationWarning>
       <body className="antialiased bg-background text-foreground font-sans">
         <Providers>
-          {children}
+          <AuthGuard>
+            {children}
+          </AuthGuard>
         </Providers>
         <Toaster />
       </body>

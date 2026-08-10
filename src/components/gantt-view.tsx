@@ -114,20 +114,20 @@ const SORT_LABELS: Record<SortField, string> = {
 function getActivityColor(status: { code: string; name: string } | null, progress: number): string {
   if (!status) return '#9ca3af'
   const code = status.code.toUpperCase()
-  if (code === 'COMPLETED' || progress >= 100) return '#10b981'
-  if (code === 'DELAYED') return '#ef4444'
-  if (code === 'IN_PROGRESS') return '#0ea5e9'
-  if (code === 'HOLD') return '#f59e0b'
+  if (code === 'COMPLETED_PROG' || code === 'COMPLETED_ACT' || progress >= 100) return '#10b981'
+  if (code === 'DELAYED_PROG' || code === 'DELAYED_ACT') return '#ef4444'
+  if (code === 'IN_PROGRESS_PROG' || code === 'IN_PROGRESS_ACT') return '#0ea5e9'
+  if (code === 'HOLD' || code === 'ON_HOLD_PROG' || code === 'ON_HOLD_ACT') return '#f59e0b'
   return '#9ca3af'
 }
 
 function getActivityBgColor(status: { code: string; name: string } | null, progress: number): string {
   if (!status) return '#e5e7eb'
   const code = status.code.toUpperCase()
-  if (code === 'COMPLETED' || progress >= 100) return '#d1fae5'
-  if (code === 'DELAYED') return '#fee2e2'
-  if (code === 'IN_PROGRESS') return '#e0f2fe'
-  if (code === 'HOLD') return '#fef3c7'
+  if (code === 'COMPLETED_PROG' || code === 'COMPLETED_ACT' || progress >= 100) return '#d1fae5'
+  if (code === 'DELAYED_PROG' || code === 'DELAYED_ACT') return '#fee2e2'
+  if (code === 'IN_PROGRESS_PROG' || code === 'IN_PROGRESS_ACT') return '#e0f2fe'
+  if (code === 'HOLD' || code === 'ON_HOLD_PROG' || code === 'ON_HOLD_ACT') return '#fef3c7'
   return '#e5e7eb'
 }
 
@@ -450,6 +450,8 @@ export default function GanttView() {
     activity: GanttActivity
   ) => {
     if (!userCanEdit) return
+    // Prevent dragging milestones — they are fixed points
+    if (activity.isMilestone) return
     if (!activity.plannedStartDate || !activity.plannedEndDate) return
     e.preventDefault()
     e.stopPropagation()
@@ -476,8 +478,11 @@ export default function GanttView() {
 
     const deltaX = e.clientX - dragState.startX
     // Convert pixel delta to days delta
-    const daysDelta = deltaX / pixelsPerDay
-    const msDelta = daysDelta * 24 * 60 * 60 * 1000
+    const rawDaysDelta = deltaX / pixelsPerDay
+
+    // Snap to whole days for cleaner UX
+    const snappedDaysDelta = Math.round(rawDaysDelta)
+    const msDelta = snappedDaysDelta * 24 * 60 * 60 * 1000
 
     const newStartDate = new Date(dragState.originalStartDate.getTime() + msDelta)
     const newEndDate = new Date(dragState.originalEndDate.getTime() + msDelta)
@@ -488,13 +493,16 @@ export default function GanttView() {
       currentEndDate: newEndDate,
     } : null)
 
-    // Show tooltip near cursor
+    // Show tooltip near cursor with Jalali-style date format
     const svgRect = svgRef.current?.getBoundingClientRect()
     if (svgRect) {
+      const durationDays = Math.round(
+        (newEndDate.getTime() - newStartDate.getTime()) / (1000 * 60 * 60 * 24)
+      )
       setDragTooltip({
         x: e.clientX - svgRect.left,
         y: e.clientY - svgRect.top - 30,
-        text: `${formatDateShort(newStartDate.toISOString())} → ${formatDateShort(newEndDate.toISOString())}`,
+        text: `${formatDateShort(newStartDate.toISOString())} → ${formatDateShort(newEndDate.toISOString())} (${durationDays} روز)`,
       })
     }
   }, [dragState, pixelsPerDay])
@@ -776,9 +784,12 @@ export default function GanttView() {
                       <span className="w-3.5 shrink-0" />
                     )}
 
-                    {/* Milestone diamond */}
+                    {/* Milestone diamond — fixed, cannot be dragged */}
                     {activity.isMilestone && (
                       <Diamond className="w-3.5 h-3.5 shrink-0 text-amber-500 ml-1" />
+                    )}
+                    {activity.isMilestone && userCanEdit && (
+                      <span className="text-[9px] text-amber-500/70 shrink-0" title="نقطه عطف — قابل جابجایی نیست">🔒</span>
                     )}
 
                     {/* Name */}
@@ -974,6 +985,21 @@ export default function GanttView() {
                           opacity={0.7}
                         />
                       )}
+                      {/* Snap indicator: dashed outline at snapped position during drag */}
+                      {isDragging && (
+                        <rect
+                          x={x1}
+                          y={barY - 1}
+                          width={barWidth}
+                          height={barHeight + 2}
+                          rx={5}
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth={1.5}
+                          strokeDasharray="6 3"
+                          opacity={0.8}
+                        />
+                      )}
                       {/* Background bar */}
                       <rect
                         x={x1}
@@ -984,8 +1010,8 @@ export default function GanttView() {
                         fill={isDragging ? '#fef3c7' : bgColor}
                         stroke={isCritical ? '#ef4444' : isDragging ? '#f59e0b' : isConfirming ? '#10b981' : fillColor}
                         strokeWidth={isCritical ? 2 : isDragging ? 2 : isConfirming ? 2 : 1}
-                        opacity={isDragging ? 0.9 : 0.8}
-                        style={{ cursor: userCanEdit ? 'grab' : 'default' }}
+                        opacity={isDragging ? 0.85 : 0.8}
+                        style={{ cursor: userCanEdit && !activity.isMilestone ? 'grab' : 'default' }}
                         onMouseDown={(e) => handleDragStart(e as unknown as React.MouseEvent, activity)}
                       />
                       {/* Progress fill */}

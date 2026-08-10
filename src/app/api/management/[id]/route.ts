@@ -96,10 +96,10 @@ export async function GET(
     const allActivities = programs.flatMap((p) => p.activities)
     const totalActivities = allActivities.length
     const completedActivities = allActivities.filter(
-      (a) => a.status?.statusCode === 'COMPLETED' || a.progressPercent >= 100
+      (a) => a.status?.statusCode === 'COMPLETED_ACT' || a.progressPercent >= 100
     ).length
     const inProgressActivities = allActivities.filter(
-      (a) => a.status?.statusCode === 'IN_PROGRESS'
+      (a) => a.status?.statusCode === 'IN_PROGRESS_ACT'
     ).length
 
     // Delayed tasks
@@ -107,7 +107,7 @@ export async function GET(
     const delayedTasks = allActivities.filter(
       (a) =>
         (a.plannedEndDate && a.plannedEndDate < now && a.progressPercent < 100) ||
-        a.status?.statusCode === 'DELAYED'
+        a.status?.statusCode === 'DELAYED_ACT'
     )
 
     // Milestones

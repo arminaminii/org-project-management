@@ -1,7 +1,8 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
 import { logAudit } from '@/lib/audit'
-import { validateActivity, canEdit } from '@/lib/validation'
+import { validateActivity } from '@/lib/validation'
+import { canEdit } from '@/lib/rbac'
 
 // ============================================================================
 // GET /api/activities — List activities with pagination & filtering

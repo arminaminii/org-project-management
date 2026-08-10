@@ -1,7 +1,8 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
 import { logAudit, diffObjects } from '@/lib/audit'
-import { validateActivity, canEdit, canDelete } from '@/lib/validation'
+import { validateActivity } from '@/lib/validation'
+import { canEdit, canDelete } from '@/lib/rbac'
 
 // ============================================================================
 // GET /api/activities/[id] — Get a single activity

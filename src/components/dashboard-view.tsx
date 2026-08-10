@@ -4,7 +4,7 @@ import React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   FolderKanban, Clock, CheckCircle2, AlertTriangle,
-  TrendingUp, ClipboardList, Flag
+  TrendingUp, ClipboardList, Flag, AlertOctagon
 } from 'lucide-react'
 import {
   PieChart, Pie, Cell, AreaChart, Area, XAxis, YAxis,
@@ -44,6 +44,40 @@ interface DashboardData {
     plannedAvg: number
     actualAvg: number
   }[]
+}
+
+interface AtRiskData {
+  programs: Array<{
+    programId: number
+    programName: string
+    programCode: string
+    progressPercent: number
+    expectedProgress: number
+    progressRatio: number
+    isAtRisk: boolean
+    riskLevel: string
+    riskScore: number
+    status: string | null
+  }>
+  atRiskActivities: Array<{
+    activityId: number
+    activityName: string
+    programId: number
+    programName: string
+    progressPercent: number
+    expectedProgress: number
+    progressRatio: number
+    isAtRisk: boolean
+  }>
+  summary: {
+    totalAssessed: number
+    atRiskCount: number
+    atRiskPrograms: number
+    atRiskActivities: number
+    highRisk: number
+    mediumRisk: number
+    lowRisk: number
+  }
 }
 
 // ============================================================================
@@ -159,6 +193,20 @@ export default function DashboardView() {
         return r.json()
       }),
   })
+
+  // At-risk data
+  const { data: atRiskData } = useQuery<AtRiskData>({
+    queryKey: ['at-risk'],
+    queryFn: () =>
+      fetch('/api/reports/at-risk').then((r) => {
+        if (!r.ok) throw new Error('خطا در دریافت اطلاعات ریسک')
+        return r.json()
+      }),
+  })
+
+  const atRiskSummary = atRiskData?.summary
+  const atRiskPrograms = (atRiskData?.programs ?? []).filter((p) => p.isAtRisk)
+  const atRiskActivities = atRiskData?.atRiskActivities ?? []
 
   // ---- Error state ----
   if (isError) {
@@ -283,6 +331,13 @@ export default function DashboardView() {
           value={data.delayedActivities}
           icon={AlertTriangle}
           color="amber"
+        />
+        <KpiCard
+          title="در معرض ریسک"
+          value={atRiskSummary?.atRiskCount ?? 0}
+          icon={AlertOctagon}
+          color="red"
+          subtitle={`${atRiskSummary?.atRiskPrograms ?? 0} برنامه، ${atRiskSummary?.atRiskActivities ?? 0} فعالیت`}
         />
         <KpiCard
           title="Milestoneهای پیش‌رو"
@@ -451,6 +506,119 @@ export default function DashboardView() {
           )}
         </CardContent>
       </Card>
+
+      {/* ================================================================== */}
+      {/* At-Risk Programs Section                                            */}
+      {/* ================================================================== */}
+      {atRiskPrograms.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <AlertOctagon className="w-5 h-5 text-red-500" />
+              برنامه‌های در معرض ریسک
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>نام برنامه</TableHead>
+                  <TableHead>کد</TableHead>
+                  <TableHead>پیشرفت واقعی</TableHead>
+                  <TableHead>پیشرفت مورد انتظار</TableHead>
+                  <TableHead>نسبت</TableHead>
+                  <TableHead>امتیاز ریسک</TableHead>
+                  <TableHead>سطح ریسک</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {atRiskPrograms.slice(0, 10).map((item) => (
+                  <TableRow key={item.programId}>
+                    <TableCell className="font-medium">{item.programName}</TableCell>
+                    <TableCell className="font-mono text-xs">{item.programCode}</TableCell>
+                    <TableCell>
+                      <ProgressBar value={item.progressPercent} size="sm" className="w-20" />
+                    </TableCell>
+                    <TableCell className="text-xs tabular-nums">
+                      {Math.round(item.expectedProgress)}%
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={item.progressRatio < 0.5 ? 'destructive' : 'outline'} className="text-[10px]">
+                        {item.progressRatio}x
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs tabular-nums">{Math.round(item.riskScore)}</TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={item.riskLevel === 'HIGH' ? 'destructive' : item.riskLevel === 'MEDIUM' ? 'secondary' : 'outline'}
+                        className="text-[10px]"
+                      >
+                        {item.riskLevel === 'HIGH' ? 'بالا' : item.riskLevel === 'MEDIUM' ? 'متوسط' : 'پایین'}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {atRiskPrograms.length > 10 && (
+              <p className="text-xs text-muted-foreground mt-3 text-center">
+                و {atRiskPrograms.length - 10} برنامه دیگر...
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ================================================================== */}
+      {/* At-Risk Activities Section                                          */}
+      {/* ================================================================== */}
+      {atRiskActivities.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-500" />
+              فعالیت‌های در معرض ریسک
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>نام فعالیت</TableHead>
+                  <TableHead>برنامه</TableHead>
+                  <TableHead>پیشرفت واقعی</TableHead>
+                  <TableHead>پیشرفت مورد انتظار</TableHead>
+                  <TableHead>نسبت</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {atRiskActivities.slice(0, 10).map((item) => (
+                  <TableRow key={item.activityId}>
+                    <TableCell className="font-medium">{item.activityName}</TableCell>
+                    <TableCell className="text-xs">{item.programName}</TableCell>
+                    <TableCell>
+                      <ProgressBar value={item.progressPercent} size="sm" className="w-20" />
+                    </TableCell>
+                    <TableCell className="text-xs tabular-nums">
+                      {Math.round(item.expectedProgress)}%
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={item.progressRatio < 0.5 ? 'destructive' : 'outline'} className="text-[10px]">
+                        {item.progressRatio}x
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {atRiskActivities.length > 10 && (
+              <p className="text-xs text-muted-foreground mt-3 text-center">
+                و {atRiskActivities.length - 10} فعالیت دیگر...
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }

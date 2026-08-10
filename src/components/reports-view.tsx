@@ -26,6 +26,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ProgressBar } from '@/components/shared'
+import { ExportButton, type ExportDataType } from '@/components/export-button'
 
 // ============================================================================
 // Types
@@ -114,11 +115,11 @@ function usePagination(totalItems: number, pageSize: number = 10) {
 function getStatusBadge(status: { code: string; name: string } | null) {
   if (!status) return <Badge variant="outline">—</Badge>
   const variant =
-    status.code === 'COMPLETED'
+    status.code === 'COMPLETED_PROG'
       ? 'default'
-      : status.code === 'DELAYED'
+      : status.code === 'DELAYED_PROG'
         ? 'destructive'
-        : status.code === 'IN_PROGRESS'
+        : status.code === 'IN_PROGRESS_PROG'
           ? 'secondary'
           : 'outline'
   return <Badge variant={variant}>{status.name}</Badge>
@@ -127,19 +128,8 @@ function getStatusBadge(status: { code: string; name: string } | null) {
 // ============================================================================
 // Export Buttons
 // ============================================================================
-function ExportButtons() {
-  return (
-    <div className="flex items-center gap-2">
-      <Button variant="outline" size="sm" className="gap-1.5" disabled>
-        <FileSpreadsheet className="w-4 h-4" />
-        اکسل
-      </Button>
-      <Button variant="outline" size="sm" className="gap-1.5" disabled>
-        <FileText className="w-4 h-4" />
-        PDF
-      </Button>
-    </div>
-  )
+function ExportButtons({ type = 'programs' }: { type?: ExportDataType }) {
+  return <ExportButton dataType={type} />
 }
 
 // ============================================================================
@@ -227,7 +217,7 @@ function ProgramsReportTab() {
           <FolderKanban className="w-5 h-5 text-primary" />
           گزارش برنامه‌ها
         </CardTitle>
-        <ExportButtons />
+        <ExportButtons type="programs" />
       </CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">
@@ -372,7 +362,7 @@ function DelayedReportTab() {
             <AlertTriangle className="w-5 h-5 text-red-500" />
             برنامه‌های تأخیری
           </CardTitle>
-          <ExportButtons />
+          <ExportButtons type="delayed" />
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -438,7 +428,7 @@ function DelayedReportTab() {
             <AlertTriangle className="w-5 h-5 text-amber-500" />
             فعالیت‌های تأخیری
           </CardTitle>
-          <ExportButtons />
+          <ExportButtons type="delayed" />
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -550,7 +540,7 @@ function PerformanceReportTab() {
           <BarChart3 className="w-5 h-5 text-primary" />
           گزارش عملکرد
         </CardTitle>
-        <ExportButtons />
+        <ExportButtons type="performance" />
       </CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">

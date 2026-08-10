@@ -1,12 +1,13 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useAppStore } from '@/lib/store'
 import {
   Search, Filter, RotateCcw, FolderKanban, Calendar,
   ChevronLeft, ChevronRight, Activity, Weight,
-  ArrowRight, LayoutGrid
+  ArrowRight, LayoutGrid, AlertTriangle
 } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ProgressBar, getStatusColor, getStatusBadgeVariant } from '@/components/shared'
+import { ExportButton } from '@/components/export-button'
 
 // ============================================================================
 // Types
@@ -65,10 +67,10 @@ interface ProgramsResponse {
 // ============================================================================
 const statusOptions = [
   { value: 'all', label: 'همه' },
-  { value: 'NOT_STARTED', label: 'شروع نشده' },
-  { value: 'IN_PROGRESS', label: 'در حال اجرا' },
-  { value: 'COMPLETED', label: 'تکمیل شده' },
-  { value: 'DELAYED', label: 'تأخیر' },
+  { value: 'NOT_STARTED_PROG', label: 'شروع نشده' },
+  { value: 'IN_PROGRESS_PROG', label: 'در حال اجرا' },
+  { value: 'COMPLETED_PROG', label: 'تکمیل شده' },
+  { value: 'DELAYED_PROG', label: 'تأخیر' },
 ]
 
 const sortOptions = [
@@ -158,6 +160,106 @@ export default function ProgramsView() {
   const items = data?.items ?? []
   const pagination = data?.pagination
 
+  // At-risk data for badges
+  const { data: atRiskData } = useQuery<{
+    programs: Array<{ programId: number; isAtRisk: boolean }>
+  }>({
+    queryKey: ['at-risk-ids'],
+    queryFn: () => fetch('/api/reports/at-risk').then(r => {
+      if (!r.ok) return { programs: [] }
+      return r.json()
+    }),
+    staleTime: 60000, // Cache for 1 minute
+  })
+  const atRiskSet = useMemo(() => {
+    const set = new Set<number>()
+    if (atRiskData?.programs) {
+      for (const p of atRiskData.programs) {
+        if (p.isAtRisk) set.add(p.programId)
+      }
+    }
+    return set
+  }, [atRiskData?.programs])
+
+  // Virtual scrolling for large lists
+  const VIRTUAL_THRESHOLD = 50
+  const useVirtual = items.length > VIRTUAL_THRESHOLD
+  const parentRef = useRef<HTMLDivElement>(null)
+  const CARD_HEIGHT = 180 // approximate card height
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => CARD_HEIGHT,
+    overscan: 5,
+  })
+
+  // Program card renderer (shared between virtual and regular)
+  const renderProgramCard = (program: ProgramItem, isAtRisk?: boolean) => (
+    <Card
+      key={program.programId}
+      className={`gap-3 py-4 cursor-pointer hover:shadow-md transition-all duration-200 border-border group ${isAtRisk ? 'border-red-300 bg-red-50/30' : ''}`}
+      onClick={() => handleProgramClick(program.programId)}
+    >
+      <CardHeader className="px-4 pb-0 gap-1">
+        <div className="flex items-start justify-between gap-2">
+          <CardTitle className="text-sm font-semibold leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+            {program.programName}
+          </CardTitle>
+          <div className="flex items-center gap-1 shrink-0">
+            {isAtRisk && (
+              <span className="text-amber-500" title="در معرض ریسک">⚠</span>
+            )}
+            {program.status && (
+              <Badge variant={getStatusBadgeVariant(program.status.name)} className="text-[10px]">
+                {program.status.name}
+              </Badge>
+            )}
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground truncate">
+          {program.ownerUnit?.organizationName ?? '—'}
+        </p>
+      </CardHeader>
+
+      <CardContent className="px-4 flex flex-col gap-2.5">
+        {/* Progress */}
+        <ProgressBar value={program.weightedProgress ?? program.progressPercent} size="sm" />
+
+        {/* Activity Count */}
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Activity className="w-3.5 h-3.5" />
+          <span>{program.activityCount} فعالیت</span>
+          {program.topLevelActivityCount !== program.activityCount && (
+            <span className="text-muted-foreground/60">
+              ({program.topLevelActivityCount} ریشه‌ای)
+            </span>
+          )}
+        </div>
+
+        {/* Planned Dates */}
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Calendar className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
+            {formatDate(program.plannedStartDate)} — {formatDate(program.plannedEndDate)}
+          </span>
+        </div>
+
+        {/* Weight */}
+        {program.overallWeight != null && (
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Weight className="w-3.5 h-3.5" />
+            <span>وزن: {program.overallWeight}</span>
+          </div>
+        )}
+
+        {/* Navigate Indicator */}
+        <div className="flex justify-end mt-1">
+          <ArrowRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-primary group-hover:translate-x-[-4px] transition-all" />
+        </div>
+      </CardContent>
+    </Card>
+  )
+
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6 h-full">
       {/* ===== Filter Bar ===== */}
@@ -206,6 +308,9 @@ export default function ProgramsView() {
           <RotateCcw className="w-4 h-4" />
           بازنشانی
         </Button>
+
+        {/* Export */}
+        <ExportButton dataType="programs" />
       </div>
 
       {/* ===== Content Area ===== */}
@@ -226,70 +331,53 @@ export default function ProgramsView() {
           <p className="text-sm">برنامه‌ای یافت نشد</p>
           <p className="text-xs">فیلترها را تغییر دهید یا جستجو را پاک کنید</p>
         </div>
+      ) : useVirtual ? (
+        <>
+          {/* Virtualized list for large datasets */}
+          <div
+            ref={parentRef}
+            className="flex-1 overflow-auto rounded-xl"
+            style={{ maxHeight: 'calc(100vh - 280px)' }}
+          >
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((virtualItem) => {
+                const program = items[virtualItem.index]
+                return (
+                  <div
+                    key={virtualItem.key}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      width: '100%',
+                      height: `${virtualItem.size}px`,
+                      transform: `translateY(${virtualItem.start}px)`,
+                    }}
+                  >
+                    <div className="p-1">
+                      {renderProgramCard(program, atRiskSet.has(program.programId))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          {/* Virtual list info */}
+          <div className="text-xs text-muted-foreground text-center">
+            نمایش {virtualizer.getVirtualItems().length} از {items.length} برنامه (حالت مجازی)
+          </div>
+        </>
       ) : (
         <>
           {/* Program Cards Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {items.map((program) => (
-              <Card
-                key={program.programId}
-                className="gap-3 py-4 cursor-pointer hover:shadow-md transition-all duration-200 border-border group"
-                onClick={() => handleProgramClick(program.programId)}
-              >
-                <CardHeader className="px-4 pb-0 gap-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <CardTitle className="text-sm font-semibold leading-snug line-clamp-2 group-hover:text-primary transition-colors">
-                      {program.programName}
-                    </CardTitle>
-                    {program.status && (
-                      <Badge variant={getStatusBadgeVariant(program.status.name)} className="shrink-0 text-[10px]">
-                        {program.status.name}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {program.ownerUnit?.organizationName ?? '—'}
-                  </p>
-                </CardHeader>
-
-                <CardContent className="px-4 flex flex-col gap-2.5">
-                  {/* Progress */}
-                  <ProgressBar value={program.weightedProgress ?? program.progressPercent} size="sm" />
-
-                  {/* Activity Count */}
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Activity className="w-3.5 h-3.5" />
-                    <span>{program.activityCount} فعالیت</span>
-                    {program.topLevelActivityCount !== program.activityCount && (
-                      <span className="text-muted-foreground/60">
-                        ({program.topLevelActivityCount} ریشه‌ای)
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Planned Dates */}
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Calendar className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {formatDate(program.plannedStartDate)} — {formatDate(program.plannedEndDate)}
-                    </span>
-                  </div>
-
-                  {/* Weight */}
-                  {program.overallWeight != null && (
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Weight className="w-3.5 h-3.5" />
-                      <span>وزن: {program.overallWeight}</span>
-                    </div>
-                  )}
-
-                  {/* Navigate Indicator */}
-                  <div className="flex justify-end mt-1">
-                    <ArrowRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-primary group-hover:translate-x-[-4px] transition-all" />
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+            {items.map((program) => renderProgramCard(program, atRiskSet.has(program.programId)))}
           </div>
 
           {/* ===== Pagination ===== */}

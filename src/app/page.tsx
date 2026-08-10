@@ -3,8 +3,6 @@
 import React, { Suspense } from 'react'
 import { useAppStore, ViewType } from '@/lib/store'
 import { Sidebar, Header } from '@/components/shared'
-import { Providers } from '@/components/providers'
-import AuthGuard from '@/components/auth-guard'
 
 // Lazy load views
 import DashboardView from '@/components/dashboard-view'
@@ -19,6 +17,7 @@ import ReportsView from '@/components/reports-view'
 import SettingsView from '@/components/settings-view'
 import ImportExcelView from '@/components/import-excel-view'
 import ArchitectureView from '@/components/architecture-view'
+import AuditLogView from '@/components/audit-log-view'
 
 // ============================================================================
 // View Router
@@ -43,6 +42,7 @@ function ViewRouter() {
     'users': <SettingsView />,
     'settings': <SettingsView />,
     'architecture': <ArchitectureView />,
+    'audit-log': <AuditLogView />,
     'project-detail': <ProjectDetailView />,
     'deputy-detail': <DeputyManagementView />,
     'management-detail': <DeputyManagementView />,
@@ -95,14 +95,8 @@ function AppLayout() {
 }
 
 // ============================================================================
-// Page Entry — wrapped with AuthGuard
+// Page Entry — AuthGuard is now in layout.tsx, so no need here
 // ============================================================================
 export default function Home() {
-  return (
-    <Providers>
-      <AuthGuard>
-        <AppLayout />
-      </AuthGuard>
-    </Providers>
-  )
+  return <AppLayout />
 }

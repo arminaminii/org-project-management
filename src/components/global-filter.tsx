@@ -5,11 +5,12 @@ import { useAppStore } from '@/lib/store'
 import { useQuery } from '@tanstack/react-query'
 import {
   Filter, X, ChevronDown, ChevronUp, RotateCcw, Search,
-  Calendar, TrendingUp, Building2, Users, Tag
+  Calendar, TrendingUp, Building2, Users, Tag, Check, Hash
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
   SelectContent,
@@ -22,6 +23,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
 
 // ============================================================================
 // Types
@@ -35,12 +38,23 @@ interface OrgItem {
   children?: OrgItem[]
 }
 
-interface StatusItem {
-  statusId: number
-  statusCode: string
-  statusName: string
-  entityType: string
+interface FiscalYearItem {
+  fiscalYearId: number
+  yearCode: string
+  isActive: boolean
 }
+
+// ============================================================================
+// Status Options (hardcoded since no direct status API)
+// ============================================================================
+const STATUS_OPTIONS = [
+  { value: 'NOT_STARTED_PROG', label: 'شروع نشده' },
+  { value: 'IN_PROGRESS_PROG', label: 'در حال اجرا' },
+  { value: 'COMPLETED_PROG', label: 'تکمیل شده' },
+  { value: 'DELAYED_PROG', label: 'با تأخیر' },
+  { value: 'ON_HOLD_PROG', label: 'متوقف' },
+  { value: 'CANCELLED_PROG', label: 'لغو شده' },
+]
 
 // ============================================================================
 // GlobalFilter Component
@@ -48,6 +62,31 @@ interface StatusItem {
 export function GlobalFilter() {
   const { filters, setFilter, resetFilters } = useAppStore()
   const [isOpen, setIsOpen] = useState(false)
+
+  // Fetch fiscal years
+  const { data: fiscalYearData } = useQuery({
+    queryKey: ['fiscal-years-filter'],
+    queryFn: async () => {
+      // Try to fetch from a dedicated endpoint, fallback to hardcoded
+      try {
+        const res = await fetch('/api/programs?limit=1')
+        if (!res.ok) return []
+        // We don't have a dedicated fiscal year API
+        // Return common fiscal years
+        return [
+          { fiscalYearId: 1, yearCode: '1401', isActive: true },
+          { fiscalYearId: 2, yearCode: '1402', isActive: true },
+          { fiscalYearId: 3, yearCode: '1403', isActive: true },
+          { fiscalYearId: 4, yearCode: '1404', isActive: true },
+        ] as FiscalYearItem[]
+      } catch {
+        return []
+      }
+    },
+    staleTime: 10 * 60 * 1000,
+  })
+
+  const fiscalYears: FiscalYearItem[] = fiscalYearData ?? []
 
   // Fetch organization data
   const { data: orgData } = useQuery({
@@ -61,38 +100,6 @@ export function GlobalFilter() {
     queryKey: ['organization-management-filter'],
     queryFn: () => fetch('/api/organization?type=MANAGEMENT').then(r => r.json()),
     staleTime: 5 * 60 * 1000,
-  })
-
-  // Fetch status dictionary
-  const { data: statusData } = useQuery({
-    queryKey: ['status-dictionary-filter'],
-    queryFn: () => fetch('/api/dictionary').then(r => r.json()).then(d => {
-      // The dictionary API returns terms, not status entries
-      // We need to fetch statuses separately
-      return []
-    }),
-    staleTime: 5 * 60 * 1000,
-  })
-
-  // Fetch statuses directly from a lightweight endpoint
-  const { data: statuses } = useQuery({
-    queryKey: ['statuses-filter'],
-    queryFn: async () => {
-      // Use the programs endpoint to infer available statuses
-      // Or we could query the DB directly — let's use a dedicated approach
-      const res = await fetch('/api/programs?limit=1')
-      if (!res.ok) return []
-      // We don't have a direct status API, so return hardcoded + discovered statuses
-      return [
-        { statusCode: 'NOT_STARTED', statusName: 'شروع نشده' },
-        { statusCode: 'IN_PROGRESS', statusName: 'در حال اجرا' },
-        { statusCode: 'COMPLETED', statusName: 'تکمیل شده' },
-        { statusCode: 'DELAYED', statusName: 'با تأخیر' },
-        { statusCode: 'ON_HOLD', statusName: 'متوقف' },
-        { statusCode: 'CANCELLED', statusName: 'لغو شده' },
-      ]
-    },
-    staleTime: 10 * 60 * 1000,
   })
 
   // Flatten organization trees
@@ -131,9 +138,10 @@ export function GlobalFilter() {
   // Count active filters
   const activeFilterCount = useMemo(() => {
     let count = 0
+    if (filters.fiscalYearId) count++
     if (filters.deputyId) count++
     if (filters.managementId) count++
-    if (filters.status) count++
+    if (filters.statuses.length > 0) count++
     if (filters.dateRange) count++
     if (filters.search) count++
     if (filters.progressRange) count++
@@ -155,9 +163,24 @@ export function GlobalFilter() {
     resetFilters()
   }, [resetFilters])
 
+  // Toggle a status in the multi-select
+  const toggleStatus = useCallback((statusCode: string) => {
+    const current = filters.statuses
+    if (current.includes(statusCode)) {
+      setFilter('statuses', current.filter(s => s !== statusCode))
+    } else {
+      setFilter('statuses', [...current, statusCode])
+    }
+  }, [filters.statuses, setFilter])
+
   // Active filter chips
   const activeChips = useMemo(() => {
     const chips: { key: string; label: string }[] = []
+
+    if (filters.fiscalYearId) {
+      const fy = fiscalYears.find(f => f.fiscalYearId === filters.fiscalYearId)
+      chips.push({ key: 'fiscalYearId', label: `سال مالی: ${fy?.yearCode ?? filters.fiscalYearId}` })
+    }
 
     if (filters.deputyId) {
       const dep = deputies.find(d => d.organizationId === filters.deputyId)
@@ -169,9 +192,12 @@ export function GlobalFilter() {
       chips.push({ key: 'managementId', label: `مدیریت: ${mgmt?.organizationName ?? filters.managementId}` })
     }
 
-    if (filters.status) {
-      const st = statuses?.find(s => s.statusCode === filters.status)
-      chips.push({ key: 'status', label: `وضعیت: ${st?.statusName ?? filters.status}` })
+    if (filters.statuses.length > 0) {
+      const statusLabels = filters.statuses.map(s => {
+        const opt = STATUS_OPTIONS.find(o => o.value === s)
+        return opt?.label ?? s
+      })
+      chips.push({ key: 'statuses', label: `وضعیت: ${statusLabels.join('، ')}` })
     }
 
     if (filters.dateRange) {
@@ -189,13 +215,15 @@ export function GlobalFilter() {
     }
 
     return chips
-  }, [filters, deputies, allManagements, statuses])
+  }, [filters, deputies, allManagements, fiscalYears])
 
   const removeChip = useCallback((key: string) => {
     if (key === 'dateRange') {
       setFilter('dateRange', null)
     } else if (key === 'progressRange') {
       setFilter('progressRange', null)
+    } else if (key === 'statuses') {
+      setFilter('statuses', [])
     } else {
       setFilter(key, null)
     }
@@ -224,11 +252,11 @@ export function GlobalFilter() {
                 <Badge
                   key={chip.key}
                   variant="secondary"
-                  className="gap-1 text-xs cursor-pointer hover:bg-destructive/10 transition-colors"
+                  className="gap-1 text-xs cursor-pointer hover:bg-destructive/10 transition-colors max-w-[200px] truncate"
                   onClick={() => removeChip(chip.key)}
                 >
                   {chip.label}
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3 shrink-0" />
                 </Badge>
               ))}
             </div>
@@ -258,7 +286,31 @@ export function GlobalFilter() {
       {/* Expandable filter panel */}
       {isOpen && (
         <div className="px-4 pb-3 pt-1 border-t border-border/50">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7 gap-3">
+            {/* سال مالی (Fiscal Year) */}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <Hash className="w-3 h-3" />
+                سال مالی
+              </label>
+              <Select
+                value={filters.fiscalYearId?.toString() ?? ''}
+                onValueChange={(v) => setFilter('fiscalYearId', v ? parseInt(v, 10) : null)}
+              >
+                <SelectTrigger className="w-full h-8 text-xs">
+                  <SelectValue placeholder="همه سال‌ها" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">همه سال‌ها</SelectItem>
+                  {fiscalYears.map((fy) => (
+                    <SelectItem key={fy.fiscalYearId} value={fy.fiscalYearId.toString()}>
+                      {fy.yearCode}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* معاونت (Deputy) */}
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
@@ -307,28 +359,57 @@ export function GlobalFilter() {
               </Select>
             </div>
 
-            {/* وضعیت (Status) */}
+            {/* وضعیت (Status) - Multi-select */}
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                 <Tag className="w-3 h-3" />
                 وضعیت
+                {filters.statuses.length > 0 && (
+                  <Badge variant="default" className="text-[8px] h-3.5 px-1 ml-1">
+                    {filters.statuses.length}
+                  </Badge>
+                )}
               </label>
-              <Select
-                value={filters.status ?? ''}
-                onValueChange={(v) => setFilter('status', v || null)}
-              >
-                <SelectTrigger className="w-full h-8 text-xs">
-                  <SelectValue placeholder="همه وضعیت‌ها" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="">همه وضعیت‌ها</SelectItem>
-                  {statuses?.map((s: { statusCode: string; statusName: string }) => (
-                    <SelectItem key={s.statusCode} value={s.statusCode}>
-                      {s.statusName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full h-8 text-xs justify-start gap-1"
+                  >
+                    <Tag className="w-3 h-3" />
+                    {filters.statuses.length === 0
+                      ? 'همه وضعیت‌ها'
+                      : `${filters.statuses.length} انتخاب شده`}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[200px] p-2" align="start">
+                  <div className="space-y-1">
+                    {STATUS_OPTIONS.map((status) => (
+                      <label
+                        key={status.value}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer text-xs"
+                      >
+                        <Checkbox
+                          checked={filters.statuses.includes(status.value)}
+                          onCheckedChange={() => toggleStatus(status.value)}
+                          className="h-3.5 w-3.5"
+                        />
+                        <span>{status.label}</span>
+                      </label>
+                    ))}
+                    <Separator className="my-1" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-full text-xs h-7"
+                      onClick={() => setFilter('statuses', [])}
+                    >
+                      پاک کردن همه
+                    </Button>
+                  </div>
+                </PopoverContent>
+              </Popover>
             </div>
 
             {/* بازه زمانی (Date Range) */}

@@ -1,13 +1,12 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
+import { useRouter, usePathname } from 'next/navigation'
 import { useAuthStore, AuthUser } from '@/lib/auth-store'
-import LoginView, { LoginUserInfo } from '@/components/login-view'
 import { Loader2 } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
-// Auth Guard Component
-// Checks if user is authenticated; shows LoginView or children.
+// Auth Guard — wraps the app, checks authentication, redirects to /login
 // ---------------------------------------------------------------------------
 
 interface AuthGuardProps {
@@ -16,6 +15,8 @@ interface AuthGuardProps {
 
 export default function AuthGuard({ children }: AuthGuardProps) {
   const { user, isAuthenticated, setUser, clearUser } = useAuthStore()
+  const router = useRouter()
+  const pathname = usePathname()
   const [checking, setChecking] = useState(true)
 
   // On mount, try to restore session from cookie
@@ -39,10 +40,20 @@ export default function AuthGuard({ children }: AuthGuardProps) {
     checkSession()
   }, [setUser, clearUser])
 
-  // Handle successful login
-  function handleLoginSuccess(userInfo: LoginUserInfo) {
-    setUser(userInfo as AuthUser)
-  }
+  // Redirect logic
+  useEffect(() => {
+    if (checking) return
+
+    // If not authenticated and not on login page, redirect to login
+    if (!isAuthenticated && pathname !== '/login') {
+      router.replace('/login')
+    }
+
+    // If authenticated and on login page, redirect to home
+    if (isAuthenticated && pathname === '/login') {
+      router.replace('/')
+    }
+  }, [checking, isAuthenticated, pathname, router])
 
   // Loading state while checking session
   if (checking) {
@@ -61,11 +72,16 @@ export default function AuthGuard({ children }: AuthGuardProps) {
     )
   }
 
-  // Not authenticated — show login
-  if (!isAuthenticated || !user) {
-    return <LoginView onSuccess={handleLoginSuccess} />
+  // Not authenticated — only show login page content
+  if (!isAuthenticated) {
+    // If we're on /login, show children (login page)
+    if (pathname === '/login') {
+      return <>{children}</>
+    }
+    // Otherwise, don't render anything (redirect is in progress)
+    return null
   }
 
-  // Authenticated — render children
+  // Authenticated — render children normally
   return <>{children}</>
 }

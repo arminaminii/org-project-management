@@ -19,6 +19,7 @@ export type ViewType =
   | 'project-detail'
   | 'deputy-detail'
   | 'management-detail'
+  | 'audit-log'
   | 'architecture'
 
 interface AppState {
@@ -38,9 +39,10 @@ interface AppState {
 
   // Filters
   filters: {
+    fiscalYearId: number | null
     deputyId: number | null
     managementId: number | null
-    status: string | null
+    statuses: string[]
     dateRange: { from: string | null; to: string | null } | null
     search: string | null
     progressRange: { min: number; max: number } | null
@@ -71,9 +73,10 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedOrgId: (id) => set({ selectedOrgId: id }),
 
   filters: {
+    fiscalYearId: null,
     deputyId: null,
     managementId: null,
-    status: null,
+    statuses: [],
     dateRange: null,
     search: null,
     progressRange: null,
@@ -85,9 +88,10 @@ export const useAppStore = create<AppState>((set) => ({
   resetFilters: () =>
     set({
       filters: {
+        fiscalYearId: null,
         deputyId: null,
         managementId: null,
-        status: null,
+        statuses: [],
         dateRange: null,
         search: null,
         progressRange: null,

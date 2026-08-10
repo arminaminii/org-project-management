@@ -1,0 +1,871 @@
+     1→'use client'
+     2→
+     3→import React, { useState } from 'react'
+     4→import { useQuery } from '@tanstack/react-query'
+     5→import { useAppStore } from '@/lib/store'
+     6→import {
+     7→  FolderKanban, Calendar, Building2, Flag, Target, Activity,
+     8→  AlertTriangle, Users, Clock, ChevronDown, ChevronUp,
+     9→  ChevronLeft, TrendingUp, Layers, Weight, BarChart3,
+    10→  ArrowRight, ShieldCheck, Eye, Handshake, FileText
+    11→} from 'lucide-react'
+    12→import { Button } from '@/components/ui/button'
+    13→import { Badge } from '@/components/ui/badge'
+    14→import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+    15→import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+    16→import {
+    17→  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+    18→} from '@/components/ui/table'
+    19→import { Separator } from '@/components/ui/separator'
+    20→import { Skeleton } from '@/components/ui/skeleton'
+    21→import { ScrollArea } from '@/components/ui/scroll-area'
+    22→import {
+    23→  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+    24→  ResponsiveContainer, Legend,
+    25→} from 'recharts'
+    26→import {
+    27→  ProgressBar, KpiCard, TreeNode, getStatusColor, getStatusBadgeVariant,
+    28→} from '@/components/shared'
+    29→
+    30→// ============================================================================
+    31→// Types
+    32→// ============================================================================
+    33→interface ActivityNode {
+    34→  activityId: number
+    35→  activityCode: string | null
+    36→  activityName: string
+    37→  description: string | null
+    38→  activityType: string
+    39→  sequenceNo: number | null
+    40→  objective: string | null
+    41→  prerequisiteNote: string | null
+    42→  weight: number | null
+    43→  progressPercent: number
+    44→  isMilestone: boolean
+    45→  plannedStartDate: string | null
+    46→  plannedEndDate: string | null
+    47→  durationDays: number | null
+    48→  status: { code: string; name: string } | null
+    49→  children: ActivityNode[]
+    50→}
+    51→
+    52→interface ProgramDetail {
+    53→  programId: number
+    54→  programCode: string
+    55→  programName: string
+    56→  projectTitle: string | null
+    57→  goal: string | null
+    58→  description: string | null
+    59→  ownerUnit: {
+    60→    organizationId: number
+    61→    organizationName: string
+    62→    organizationCode: string
+    63→    organizationType: string
+    64→    parent: { organizationId: number; organizationName: string } | null
+    65→  }
+    66→  status: { statusId: number; code: string; name: string } | null
+    67→  fiscalYear: { fiscalYearId: number; yearCode: string; startDate: string; endDate: string } | null
+    68→  programNumber: string | null
+    69→  plannedStartDate: string | null
+    70→  plannedEndDate: string | null
+    71→  plannedDurationDays: number | null
+    72→  overallWeight: number | null
+    73→  priority: number | null
+    74→  progressPercent: number
+    75→  weightedProgress: number
+    76→  progressAsOf: string | null
+    77→  activityTree: ActivityNode[]
+    78→  activityTimings: any[]
+    79→  dependencies: any[]
+    80→  programUnits: {
+    81→    programUnitId: number
+    82→    unit: { organizationId: number; organizationName: string; organizationCode: string }
+    83→    roleType: string
+    84→    isPrimary: boolean
+    85→    participationPercent: number | null
+    86→  }[]
+    87→  kpis: {
+    88→    programKpiId: number
+    89→    indicatorName: string
+    90→    idealTarget: string | null
+    91→    sequenceNo: number
+    92→    measurementPeriod: { measurementPeriodId: number; periodName: string } | null
+    93→  }[]
+    94→  risks: { programRiskId: number; riskType: string; description: string }[]
+    95→  resources: { programResourceId: number; resourceType: string; amount: number | null; quantity: number | null; description: string | null }[]
+    96→  progressHistory: {
+    97→    progressId: number
+    98→    reportDate: string
+    99→    plannedProgressPercent: number | null
+   100→    actualProgressPercent: number | null
+   101→    comment: string | null
+   102→  }[]
+   103→  createdAt: string
+   104→  updatedAt: string | null
+   105→}
+   106→
+   107→// ============================================================================
+   108→// Helpers
+   109→// ============================================================================
+   110→function formatDate(iso: string | null): string {
+   111→  if (!iso) return '—'
+   112→  try {
+   113→    const d = new Date(iso)
+   114→    return d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' })
+   115→  } catch {
+   116→    return '—'
+   117→  }
+   118→}
+   119→
+   120→function formatDateTime(iso: string | null): string {
+   121→  if (!iso) return '—'
+   122→  try {
+   123→    const d = new Date(iso)
+   124→    return d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' }) +
+   125→      ' ' + d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })
+   126→  } catch {
+   127→    return '—'
+   128→  }
+   129→}
+   130→
+   131→function getPriorityLabel(p: number | null): string {
+   132→  if (p === null || p === undefined) return '—'
+   133→  if (p >= 4) return 'بالا'
+   134→  if (p >= 2) return 'متوسط'
+   135→  return 'پایین'
+   136→}
+   137→
+   138→function getPriorityColor(p: number | null): string {
+   139→  if (p === null || p === undefined) return 'text-muted-foreground'
+   140→  if (p >= 4) return 'text-red-600'
+   141→  if (p >= 2) return 'text-amber-600'
+   142→  return 'text-emerald-600'
+   143→}
+   144→
+   145→function getActivityTypeBadge(type: string) {
+   146→  const map: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }> = {
+   147→    PHASE: { label: 'فاز', variant: 'default' },
+   148→    TASK: { label: 'وظیفه', variant: 'secondary' },
+   149→    SUBTASK: { label: 'زیروظیفه', variant: 'outline' },
+   150→    MILESTONE: { label: 'نقطه عطف', variant: 'destructive' },
+   151→  }
+   152→  const info = map[type] ?? { label: type, variant: 'outline' as const }
+   153→  return <Badge variant={info.variant} className="text-[10px]">{info.label}</Badge>
+   154→}
+   155→
+   156→function getRoleTypeLabel(role: string): { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' } {
+   157→  const map: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }> = {
+   158→    OWNER: { label: 'متولی', variant: 'default' },
+   159→    RESPONSIBLE: { label: 'مسئول', variant: 'default' },
+   160→    COLLABORATOR: { label: 'همکار', variant: 'secondary' },
+   161→    SUPERVISOR: { label: 'نظارت‌کننده', variant: 'outline' },
+   162→    CONSULTANT: { label: 'مشاور', variant: 'outline' },
+   163→    APPROVER: { label: 'تأییدکننده', variant: 'outline' },
+   164→  }
+   165→  return map[role] ?? { label: role, variant: 'outline' as const }
+   166→}
+   167→
+   168→function getResourceTypeLabel(type: string): string {
+   169→  const map: Record<string, string> = {
+   170→    BUDGET: 'بودجه',
+   171→    EQUIPMENT: 'تجهیزات',
+   172→    SURPLUS_HR: 'نیروی انسانی مازاد',
+   173→  }
+   174→  return map[type] ?? type
+   175→}
+   176→
+   177→function getRiskTypeLabel(type: string): string {
+   178→  const map: Record<string, string> = {
+   179→    EXECUTION: 'اجرایی',
+   180→    NON_EXECUTION: 'غیراجرایی',
+   181→  }
+   182→  return map[type] ?? type
+   183→}
+   184→
+   185→// ============================================================================
+   186→// Activity Tree Node Renderer
+   187→// ============================================================================
+   188→function ActivityTreeNode({ node, level = 0 }: { node: ActivityNode; level?: number }) {
+   189→  const [expanded, setExpanded] = useState(level < 2)
+   190→  const hasChildren = node.children && node.children.length > 0
+   191→
+   192→  return (
+   193→    <div>
+   194→      <div
+   195→        className={`flex items-center gap-2 py-2 px-3 rounded-lg transition-colors hover:bg-accent/50 cursor-pointer`}
+   196→        style={{ paddingRight: `${level * 24 + 12}px` }}
+   197→        onClick={() => { if (hasChildren) setExpanded(!expanded) }}
+   198→      >
+   199→        {/* Expand/Collapse */}
+   200→        {hasChildren ? (
+   201→          expanded ?
+   202→            <ChevronDown className="w-4 h-4 shrink-0 text-muted-foreground" /> :
+   203→            <ChevronLeft className="w-4 h-4 shrink-0 text-muted-foreground" />
+   204→        ) : (
+   205→          <span className="w-4 shrink-0" />
+   206→        )}
+   207→
+   208→        {/* Name */}
+   209→        <span className="text-sm font-medium truncate flex-1 min-w-0">
+   210→          {node.activityName}
+   211→        </span>
+   212→
+   213→        {/* Type Badge */}
+   214→        {getActivityTypeBadge(node.activityType)}
+   215→
+   216→        {/* Weight */}
+   217→        {node.weight != null && (
+   218→          <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+   219→            وزن: {node.weight}
+   220→          </span>
+   221→        )}
+   222→
+   223→        {/* Progress */}
+   224→        <div className="w-24 shrink-0 hidden sm:block">
+   225→          <ProgressBar value={node.progressPercent} size="sm" showLabel />
+   226→        </div>
+   227→        <span className="text-xs font-medium tabular-nums shrink-0 sm:hidden">
+   228→          {Math.round(node.progressPercent)}%
+   229→        </span>
+   230→
+   231→        {/* Status */}
+   232→        {node.status && (
+   233→          <Badge variant={getStatusBadgeVariant(node.status.name)} className="text-[10px] shrink-0">
+   234→            {node.status.name}
+   235→          </Badge>
+   236→        )}
+   237→
+   238→        {/* Dates */}
+   239→        <span className="text-xs text-muted-foreground shrink-0 hidden lg:block">
+   240→          {formatDate(node.plannedStartDate)}
+   241→        </span>
+   242→      </div>
+   243→
+   244→      {/* Children */}
+   245→      {hasChildren && expanded && (
+   246→        <div>
+   247→          {node.children.map((child) => (
+   248→            <ActivityTreeNode key={child.activityId} node={child} level={level + 1} />
+   249→          ))}
+   250→        </div>
+   251→      )}
+   252→    </div>
+   253→  )
+   254→}
+   255→
+   256→// ============================================================================
+   257→// Loading Skeleton
+   258→// ============================================================================
+   259→function DetailSkeleton() {
+   260→  return (
+   261→    <div className="flex flex-col gap-4 p-4 md:p-6">
+   262→      <Skeleton className="h-8 w-1/3" />
+   263→      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+   264→        {Array.from({ length: 6 }).map((_, i) => (
+   265→          <Card key={i} className="gap-3 py-4">
+   266→            <CardHeader className="px-4 pb-0">
+   267→              <Skeleton className="h-4 w-1/2" />
+   268→            </CardHeader>
+   269→            <CardContent className="px-4">
+   270→              <Skeleton className="h-6 w-3/4" />
+   271→            </CardContent>
+   272→          </Card>
+   273→        ))}
+   274→      </div>
+   275→    </div>
+   276→  )
+   277→}
+   278→
+   279→// ============================================================================
+   280→// Main Component
+   281→// ============================================================================
+   282→export default function ProjectDetailView() {
+   283→  const selectedProjectId = useAppStore((s) => s.selectedProjectId)
+   284→
+   285→  const { data, isLoading, isError, error, refetch } = useQuery<ProgramDetail>({
+   286→    queryKey: ['program-detail', selectedProjectId],
+   287→    queryFn: () => fetch(`/api/programs/${selectedProjectId}`).then((r) => {
+   288→      if (!r.ok) throw new Error('خطا در بارگذاری جزئیات برنامه')
+   289→      return r.json()
+   290→    }),
+   291→    enabled: !!selectedProjectId,
+   292→  })
+   293→
+   294→  // Expand/Collapse all for activity tree
+   295→  const [allExpanded, setAllExpanded] = useState(false)
+   296→
+   297→  // Back navigation
+   298→  const handleBack = () => {
+   299→    useAppStore.getState().setCurrentView('programs')
+   300→    useAppStore.getState().setSelectedProjectId(null)
+   301→  }
+   302→
+   303→  // ===== No project selected =====
+   304→  if (!selectedProjectId) {
+   305→    return (
+   306→      <div className="flex flex-col items-center justify-center py-20 gap-4 text-muted-foreground">
+   307→        <FolderKanban className="w-12 h-12 opacity-30" />
+   308→        <p className="text-sm">برنامه‌ای انتخاب نشده است</p>
+   309→        <Button variant="outline" size="sm" onClick={() => useAppStore.getState().setCurrentView('programs')}>
+   310→          بازگشت به لیست برنامه‌ها
+   311→        </Button>
+   312→      </div>
+   313→    )
+   314→  }
+   315→
+   316→  // ===== Loading =====
+   317→  if (isLoading) return <DetailSkeleton />
+   318→
+   319→  // ===== Error =====
+   320→  if (isError) {
+   321→    return (
+   322→      <div className="flex flex-col items-center justify-center py-20 gap-4 text-muted-foreground">
+   323→        <AlertTriangle className="w-12 h-12 opacity-30" />
+   324→        <p className="text-sm">خطا در بارگذاری داده‌ها</p>
+   325→        <p className="text-xs text-destructive">{(error as Error)?.message}</p>
+   326→        <Button variant="outline" size="sm" onClick={() => refetch()}>
+   327→          تلاش مجدد
+   328→        </Button>
+   329→      </div>
+   330→    )
+   331→  }
+   332→
+   333→  if (!data) return null
+   334→
+   335→  const program = data
+   336→
+   337→  // Count all activities recursively
+   338→  function countActivities(nodes: ActivityNode[]): number {
+   339→    return nodes.reduce((sum, n) => sum + 1 + countActivities(n.children), 0)
+   340→  }
+   341→  const totalActivities = countActivities(program.activityTree)
+   342→
+   343→  return (
+   344→    <div className="flex flex-col gap-4 p-4 md:p-6 h-full">
+   345→      {/* ===== Header ===== */}
+   346→      <div className="flex items-center gap-3">
+   347→        <Button variant="ghost" size="icon" onClick={handleBack} className="shrink-0">
+   348→          <ArrowRight className="w-5 h-5" />
+   349→        </Button>
+   350→        <div className="flex-1 min-w-0">
+   351→          <h2 className="text-lg font-bold truncate">{program.programName}</h2>
+   352→          <p className="text-xs text-muted-foreground">
+   353→            {program.programCode}
+   354→            {program.ownerUnit?.parent && ` — ${program.ownerUnit.parent.organizationName}`}
+   355→          </p>
+   356→        </div>
+   357→        {program.status && (
+   358→          <Badge variant={getStatusBadgeVariant(program.status.name)} className="shrink-0">
+   359→            {program.status.name}
+   360→          </Badge>
+   361→        )}
+   362→      </div>
+   363→
+   364→      {/* ===== Tabs ===== */}
+   365→      <Tabs defaultValue="overview" className="flex-1" dir="rtl">
+   366→        <TabsList className="w-full sm:w-auto flex-wrap">
+   367→          <TabsTrigger value="overview" className="gap-1.5">
+   368→            <Layers className="w-4 h-4" />
+   369→            نمای کلی
+   370→          </TabsTrigger>
+   371→          <TabsTrigger value="tasks" className="gap-1.5">
+   372→            <Activity className="w-4 h-4" />
+   373→            وظایف
+   374→          </TabsTrigger>
+   375→          <TabsTrigger value="progress" className="gap-1.5">
+   376→            <BarChart3 className="w-4 h-4" />
+   377→            پیشرفت
+   378→          </TabsTrigger>
+   379→          <TabsTrigger value="team" className="gap-1.5">
+   380→            <Users className="w-4 h-4" />
+   381→            تیم
+   382→          </TabsTrigger>
+   383→          <TabsTrigger value="history" className="gap-1.5">
+   384→            <Clock className="w-4 h-4" />
+   385→            تاریخچه
+   386→          </TabsTrigger>
+   387→        </TabsList>
+   388→
+   389→        {/* ================================================================ */}
+   390→        {/* Overview Tab */}
+   391→        {/* ================================================================ */}
+   392→        <TabsContent value="overview" className="mt-4">
+   393→          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+   394→            {/* KPI Cards Row */}
+   395→            <KpiCard
+   396→              title="پیشرفت وزنی"
+   397→              value={`${Math.round(program.weightedProgress)}%`}
+   398→              icon={TrendingUp}
+   399→              color="sky"
+   400→              trend={program.progressPercent > 0 ? Math.round(program.weightedProgress - program.progressPercent) : undefined}
+   401→            />
+   402→            <KpiCard
+   403→              title="تعداد فعالیت‌ها"
+   404→              value={totalActivities}
+   405→              icon={Activity}
+   406→              color="emerald"
+   407→              subtitle={`${program.activityTree.length} ریشه‌ای`}
+   408→            />
+   409→            <KpiCard
+   410→              title="وزن کلی"
+   411→              value={program.overallWeight ?? '—'}
+   412→              icon={Weight}
+   413→              color="amber"
+   414→            />
+   415→
+   416→            {/* Program Info */}
+   417→            <Card className="gap-3 py-4 md:col-span-2 lg:col-span-2">
+   418→              <CardHeader className="px-4 pb-0">
+   419→                <CardTitle className="text-sm">اطلاعات برنامه</CardTitle>
+   420→              </CardHeader>
+   421→              <CardContent className="px-4">
+   422→                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+   423→                  <InfoRow label="نام برنامه" value={program.programName} />
+   424→                  <InfoRow label="کد برنامه" value={program.programCode} />
+   425→                  <InfoRow label="عنوان پروژه" value={program.projectTitle} />
+   426→                  <InfoRow label="مدیریت متولی" value={program.ownerUnit?.organizationName} />
+   427→                  <InfoRow label="معاونت" value={program.ownerUnit?.parent?.organizationName} />
+   428→                  <InfoRow label="وضعیت" value={program.status?.name} />
+   429→                  <InfoRow
+   430→                    label="اولویت"
+   431→                    value={getPriorityLabel(program.priority)}
+   432→                    valueClassName={getPriorityColor(program.priority)}
+   433→                  />
+   434→                  <InfoRow label="سال مالی" value={program.fiscalYear?.yearCode} />
+   435→                  <InfoRow label="تاریخ شروع" value={formatDate(program.plannedStartDate)} />
+   436→                  <InfoRow label="تاریخ پایان" value={formatDate(program.plannedEndDate)} />
+   437→                  <InfoRow label="مدت برنامه‌ریزی (روز)" value={program.plannedDurationDays?.toString()} />
+   438→                  <InfoRow label="پیشرفت تا" value={formatDate(program.progressAsOf)} />
+   439→                </div>
+   440→              </CardContent>
+   441→            </Card>
+   442→
+   443→            {/* Goal */}
+   444→            <Card className="gap-3 py-4">
+   445→              <CardHeader className="px-4 pb-0">
+   446→                <CardTitle className="text-sm flex items-center gap-1.5">
+   447→                  <Target className="w-4 h-4" />
+   448→                  هدف
+   449→                </CardTitle>
+   450→              </CardHeader>
+   451→              <CardContent className="px-4">
+   452→                <p className="text-sm text-muted-foreground leading-relaxed">
+   453→                  {program.goal || 'تعریف نشده'}
+   454→                </p>
+   455→                {program.description && (
+   456→                  <>
+   457→                    <Separator className="my-3" />
+   458→                    <p className="text-xs text-muted-foreground leading-relaxed">
+   459→                      {program.description}
+   460→                    </p>
+   461→                  </>
+   462→                )}
+   463→              </CardContent>
+   464→            </Card>
+   465→
+   466→            {/* KPIs */}
+   467→            {program.kpis.length > 0 && (
+   468→              <Card className="gap-3 py-4 md:col-span-2 lg:col-span-3">
+   469→                <CardHeader className="px-4 pb-0">
+   470→                  <CardTitle className="text-sm flex items-center gap-1.5">
+   471→                    <TrendingUp className="w-4 h-4" />
+   472→                    شاخص‌های کلیدی عملکرد
+   473→                  </CardTitle>
+   474→                </CardHeader>
+   475→                <CardContent className="px-4">
+   476→                  <Table>
+   477→                    <TableHeader>
+   478→                      <TableRow>
+   479→                        <TableHead className="text-right">#</TableHead>
+   480→                        <TableHead className="text-right">نام شاخص</TableHead>
+   481→                        <TableHead className="text-right">هدف مطلوب</TableHead>
+   482→                        <TableHead className="text-right">دوره اندازه‌گیری</TableHead>
+   483→                      </TableRow>
+   484→                    </TableHeader>
+   485→                    <TableBody>
+   486→                      {program.kpis.map((kpi, idx) => (
+   487→                        <TableRow key={kpi.programKpiId}>
+   488→                          <TableCell className="text-right">{idx + 1}</TableCell>
+   489→                          <TableCell className="text-right font-medium">{kpi.indicatorName}</TableCell>
+   490→                          <TableCell className="text-right">{kpi.idealTarget ?? '—'}</TableCell>
+   491→                          <TableCell className="text-right">{kpi.measurementPeriod?.periodName ?? '—'}</TableCell>
+   492→                        </TableRow>
+   493→                      ))}
+   494→                    </TableBody>
+   495→                  </Table>
+   496→                </CardContent>
+   497→              </Card>
+   498→            )}
+   499→
+   500→            {/* Risks */}
+   501→            {program.risks.length > 0 && (
+   502→              <Card className="gap-3 py-4 md:col-span-2">
+   503→                <CardHeader className="px-4 pb-0">
+   504→                  <CardTitle className="text-sm flex items-center gap-1.5">
+   505→                    <AlertTriangle className="w-4 h-4" />
+   506→                    ریسک‌ها
+   507→                  </CardTitle>
+   508→                </CardHeader>
+   509→                <CardContent className="px-4">
+   510→                  <div className="flex flex-col gap-2">
+   511→                    {program.risks.map((risk) => (
+   512→                      <div key={risk.programRiskId} className="flex items-start gap-2 p-2 rounded-lg bg-destructive/5 border border-destructive/10">
+   513→                        <Badge variant="destructive" className="text-[10px] shrink-0 mt-0.5">
+   514→                          {getRiskTypeLabel(risk.riskType)}
+   515→                        </Badge>
+   516→                        <p className="text-sm leading-relaxed">{risk.description}</p>
+   517→                      </div>
+   518→                    ))}
+   519→                  </div>
+   520→                </CardContent>
+   521→              </Card>
+   522→            )}
+   523→
+   524→            {/* Resources */}
+   525→            {program.resources.length > 0 && (
+   526→              <Card className="gap-3 py-4">
+   527→                <CardHeader className="px-4 pb-0">
+   528→                  <CardTitle className="text-sm flex items-center gap-1.5">
+   529→                    <FileText className="w-4 h-4" />
+   530→                    منابع
+   531→                  </CardTitle>
+   532→                </CardHeader>
+   533→                <CardContent className="px-4">
+   534→                  <div className="flex flex-col gap-2">
+   535→                    {program.resources.map((res) => (
+   536→                      <div key={res.programResourceId} className="flex items-center gap-2 text-sm p-2 rounded-lg bg-muted/50">
+   537→                        <Badge variant="outline" className="text-[10px] shrink-0">
+   538→                          {getResourceTypeLabel(res.resourceType)}
+   539→                        </Badge>
+   540→                        <span className="flex-1 truncate">{res.description ?? '—'}</span>
+   541→                        {res.amount != null && <span className="text-xs text-muted-foreground tabular-nums">{res.amount}</span>}
+   542→                        {res.quantity != null && <span className="text-xs text-muted-foreground tabular-nums">×{res.quantity}</span>}
+   543→                      </div>
+   544→                    ))}
+   545→                  </div>
+   546→                </CardContent>
+   547→              </Card>
+   548→            )}
+   549→          </div>
+   550→        </TabsContent>
+   551→
+   552→        {/* ================================================================ */}
+   553→        {/* Tasks Tab */}
+   554→        {/* ================================================================ */}
+   555→        <TabsContent value="tasks" className="mt-4">
+   556→          <Card className="gap-3 py-4">
+   557→            <CardHeader className="px-4 pb-0 flex-row items-center justify-between">
+   558→              <CardTitle className="text-sm flex items-center gap-1.5">
+   559→                <Activity className="w-4 h-4" />
+   560→                درخت فعالیت‌ها
+   561→                <Badge variant="secondary" className="text-[10px]">{totalActivities}</Badge>
+   562→              </CardTitle>
+   563→              <div className="flex items-center gap-2">
+   564→                <Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={() => setAllExpanded(true)}>
+   565→                  <ChevronDown className="w-3.5 h-3.5" />
+   566→                  باز کردن همه
+   567→                </Button>
+   568→                <Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={() => setAllExpanded(false)}>
+   569→                  <ChevronUp className="w-3.5 h-3.5" />
+   570→                  بستن همه
+   571→                </Button>
+   572→              </div>
+   573→            </CardHeader>
+   574→            <CardContent className="px-4">
+   575→              {program.activityTree.length === 0 ? (
+   576→                <div className="py-8 text-center text-sm text-muted-foreground">
+   577→                  فعالیتی ثبت نشده است
+   578→                </div>
+   579→              ) : (
+   580→                <ScrollArea className="max-h-[60vh]">
+   581→                  {program.activityTree.map((node) => (
+   582→                    <ActivityTreeNode
+   583→                      key={node.activityId}
+   584→                      node={node}
+   585→                      level={allExpanded ? 100 : 0}
+   586→                    />
+   587→                  ))}
+   588→                </ScrollArea>
+   589→              )}
+   590→            </CardContent>
+   591→          </Card>
+   592→        </TabsContent>
+   593→
+   594→        {/* ================================================================ */}
+   595→        {/* Progress Tab */}
+   596→        {/* ================================================================ */}
+   597→        <TabsContent value="progress" className="mt-4">
+   598→          <div className="flex flex-col gap-4">
+   599→            {/* Current Progress */}
+   600→            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+   601→              <KpiCard
+   602→                title="پیشرفت وزنی"
+   603→                value={`${Math.round(program.weightedProgress)}%`}
+   604→                icon={TrendingUp}
+   605→                color="sky"
+   606→              />
+   607→              <KpiCard
+   608→                title="پیشرفت خام"
+   609→                value={`${Math.round(program.progressPercent)}%`}
+   610→                icon={BarChart3}
+   611→                color="emerald"
+   612→              />
+   613→              <KpiCard
+   614→                title="وزن کلی"
+   615→                value={program.overallWeight ?? '—'}
+   616→                icon={Weight}
+   617→                color="amber"
+   618→              />
+   619→            </div>
+   620→
+   621→            {/* S-Curve Chart */}
+   622→            <Card className="gap-3 py-4">
+   623→              <CardHeader className="px-4 pb-0">
+   624→                <CardTitle className="text-sm flex items-center gap-1.5">
+   625→                  <BarChart3 className="w-4 h-4" />
+   626→                  منحنی S — پیشرفت برنامه‌ریزی در مقابل واقعی
+   627→                </CardTitle>
+   628→              </CardHeader>
+   629→              <CardContent className="px-4">
+   630→                {program.progressHistory.length < 2 ? (
+   631→                  <div className="py-12 text-center text-sm text-muted-foreground">
+   632→                    داده‌های تاریخچه پیشرفت کافی نیست (حداقل ۲ نقطه لازم است)
+   633→                  </div>
+   634→                ) : (
+   635→                  <div className="w-full h-[350px]" dir="ltr">
+   636→                    <ResponsiveContainer width="100%" height="100%">
+   637→                      <LineChart
+   638→                        data={program.progressHistory.map((ph) => ({
+   639→                          date: formatDate(ph.reportDate),
+   640→                          planned: ph.plannedProgressPercent ?? 0,
+   641→                          actual: ph.actualProgressPercent ?? 0,
+   642→                        }))}
+   643→                        margin={{ top: 10, right: 30, left: 10, bottom: 0 }}
+   644→                      >
+   645→                        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+   646→                        <XAxis
+   647→                          dataKey="date"
+   648→                          tick={{ fontSize: 10 }}
+   649→                          angle={-30}
+   650→                          textAnchor="end"
+   651→                          height={50}
+   652→                        />
+   653→                        <YAxis
+   654→                          tick={{ fontSize: 10 }}
+   655→                          domain={[0, 100]}
+   656→                          tickFormatter={(v: number) => `${v}%`}
+   657→                        />
+   658→                        <Tooltip
+   659→                          formatter={(value: number, name: string) => [
+   660→                            `${Math.round(value)}%`,
+   661→                            name === 'planned' ? 'برنامه‌ریزی' : 'واقعی',
+   662→                          ]}
+   663→                        />
+   664→                        <Legend
+   665→                          formatter={(value: string) =>
+   666→                            value === 'planned' ? 'برنامه‌ریزی' : 'واقعی'
+   667→                          }
+   668→                        />
+   669→                        <Line
+   670→                          type="monotone"
+   671→                          dataKey="planned"
+   672→                          stroke="#94a3b8"
+   673→                          strokeWidth={2}
+   674→                          strokeDasharray="5 5"
+   675→                          dot={{ r: 3, fill: '#94a3b8' }}
+   676→                          name="planned"
+   677→                        />
+   678→                        <Line
+   679→                          type="monotone"
+   680→                          dataKey="actual"
+   681→                          stroke="#0ea5e9"
+   682→                          strokeWidth={2.5}
+   683→                          dot={{ r: 3, fill: '#0ea5e9' }}
+   684→                          activeDot={{ r: 6 }}
+   685→                          name="actual"
+   686→                        />
+   687→                      </LineChart>
+   688→                    </ResponsiveContainer>
+   689→                  </div>
+   690→                )}
+   691→              </CardContent>
+   692→            </Card>
+   693→
+   694→            {/* Current Progress Bar */}
+   695→            <Card className="gap-3 py-4">
+   696→              <CardHeader className="px-4 pb-0">
+   697→                <CardTitle className="text-sm">مقدار پیشرفت فعلی</CardTitle>
+   698→              </CardHeader>
+   699→              <CardContent className="px-4">
+   700→                <ProgressBar value={program.weightedProgress} size="lg" showLabel />
+   701→              </CardContent>
+   702→            </Card>
+   703→          </div>
+   704→        </TabsContent>
+   705→
+   706→        {/* ================================================================ */}
+   707→        {/* Team Tab */}
+   708→        {/* ================================================================ */}
+   709→        <TabsContent value="team" className="mt-4">
+   710→          <div className="flex flex-col gap-4">
+   711→            {/* Owner Management */}
+   712→            <Card className="gap-3 py-4">
+   713→              <CardHeader className="px-4 pb-0">
+   714→                <CardTitle className="text-sm flex items-center gap-1.5">
+   715→                  <Building2 className="w-4 h-4" />
+   716→                  مدیریت متولی
+   717→                </CardTitle>
+   718→              </CardHeader>
+   719→              <CardContent className="px-4">
+   720→                <div className="flex items-center gap-3 p-3 rounded-xl bg-primary/5 border border-primary/20">
+   721→                  <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
+   722→                    <Building2 className="w-5 h-5 text-primary" />
+   723→                  </div>
+   724→                  <div className="flex-1 min-w-0">
+   725→                    <p className="text-sm font-semibold truncate">{program.ownerUnit?.organizationName}</p>
+   726→                    <p className="text-xs text-muted-foreground">{program.ownerUnit?.organizationCode}</p>
+   727→                  </div>
+   728→                  <Badge variant="default">متولی</Badge>
+   729→                </div>
+   730→                {program.ownerUnit?.parent && (
+   731→                  <p className="text-xs text-muted-foreground mt-2">
+   732→                    معاونت: {program.ownerUnit.parent.organizationName}
+   733→                  </p>
+   734→                )}
+   735→              </CardContent>
+   736→            </Card>
+   737→
+   738→            {/* Collaborating Units */}
+   739→            {program.programUnits.length > 0 && (
+   740→              <Card className="gap-3 py-4">
+   741→                <CardHeader className="px-4 pb-0">
+   742→                  <CardTitle className="text-sm flex items-center gap-1.5">
+   743→                    <Users className="w-4 h-4" />
+   744→                    واحدهای همکار
+   745→                  </CardTitle>
+   746→                </CardHeader>
+   747→                <CardContent className="px-4">
+   748→                  <Table>
+   749→                    <TableHeader>
+   750→                      <TableRow>
+   751→                        <TableHead className="text-right">نام واحد</TableHead>
+   752→                        <TableHead className="text-right">کد</TableHead>
+   753→                        <TableHead className="text-right">نقش</TableHead>
+   754→                        <TableHead className="text-right">سهم (%)</TableHead>
+   755→                      </TableRow>
+   756→                    </TableHeader>
+   757→                    <TableBody>
+   758→                      {program.programUnits.map((pu) => {
+   759→                        const role = getRoleTypeLabel(pu.roleType)
+   760→                        return (
+   761→                          <TableRow key={pu.programUnitId}>
+   762→                            <TableCell className="text-right font-medium">{pu.unit.organizationName}</TableCell>
+   763→                            <TableCell className="text-right text-muted-foreground">{pu.unit.organizationCode}</TableCell>
+   764→                            <TableCell className="text-right">
+   765→                              <Badge variant={role.variant} className="text-[10px]">{role.label}</Badge>
+   766→                            </TableCell>
+   767→                            <TableCell className="text-right tabular-nums">
+   768→                              {pu.participationPercent != null ? `${pu.participationPercent}%` : '—'}
+   769→                            </TableCell>
+   770→                          </TableRow>
+   771→                        )
+   772→                      })}
+   773→                    </TableBody>
+   774→                  </Table>
+   775→                </CardContent>
+   776→              </Card>
+   777→            )}
+   778→
+   779→            {program.programUnits.length === 0 && (
+   780→              <div className="py-8 text-center text-sm text-muted-foreground">
+   781→                واحد همکاری ثبت نشده است
+   782→              </div>
+   783→            )}
+   784→          </div>
+   785→        </TabsContent>
+   786→
+   787→        {/* ================================================================ */}
+   788→        {/* History Tab */}
+   789→        {/* ================================================================ */}
+   790→        <TabsContent value="history" className="mt-4">
+   791→          <Card className="gap-3 py-4">
+   792→            <CardHeader className="px-4 pb-0">
+   793→              <CardTitle className="text-sm flex items-center gap-1.5">
+   794→                <Clock className="w-4 h-4" />
+   795→                تاریخچه پیشرفت
+   796→              </CardTitle>
+   797→            </CardHeader>
+   798→            <CardContent className="px-4">
+   799→              {program.progressHistory.length === 0 ? (
+   800→                <div className="py-8 text-center text-sm text-muted-foreground">
+   801→                  تاریخچه‌ای ثبت نشده است
+   802→                </div>
+   803→              ) : (
+   804→                <ScrollArea className="max-h-[60vh]">
+   805→                  <div className="flex flex-col gap-0">
+   806→                    {program.progressHistory.map((entry, idx) => {
+   807→                      const planned = entry.plannedProgressPercent ?? 0
+   808→                      const actual = entry.actualProgressPercent ?? 0
+   809→                      const diff = actual - planned
+   810→                      return (
+   811→                        <div
+   812→                          key={entry.progressId}
+   813→                          className="flex items-start gap-3 py-3 border-b border-border last:border-b-0"
+   814→                        >
+   815→                          {/* Timeline dot */}
+   816→                          <div className="flex flex-col items-center shrink-0 mt-1">
+   817→                            <div className={`w-3 h-3 rounded-full ${diff >= 0 ? 'bg-emerald-500' : 'bg-red-500'}`} />
+   818→                            {idx < program.progressHistory.length - 1 && (
+   819→                              <div className="w-0.5 h-full min-h-[20px] bg-border mt-1" />
+   820→                            )}
+   821→                          </div>
+   822→
+   823→                          {/* Content */}
+   824→                          <div className="flex-1 min-w-0">
+   825→                            <div className="flex items-center gap-2 mb-1">
+   826→                              <span className="text-sm font-medium">{formatDate(entry.reportDate)}</span>
+   827→                              {diff !== 0 && (
+   828→                                <Badge
+   829→                                  variant={diff >= 0 ? 'default' : 'destructive'}
+   830→                                  className="text-[10px]"
+   831→                                >
+   832→                                  {diff > 0 ? '+' : ''}{Math.round(diff)}%
+   833→                                </Badge>
+   834→                              )}
+   835→                            </div>
+   836→                            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+   837→                              <span>برنامه‌ریزی: {Math.round(planned)}%</span>
+   838→                              <span>واقعی: {Math.round(actual)}%</span>
+   839→                            </div>
+   840→                            {entry.comment && (
+   841→                              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+   842→                                {entry.comment}
+   843→                              </p>
+   844→                            )}
+   845→                          </div>
+   846→                        </div>
+   847→                      )
+   848→                    })}
+   849→                  </div>
+   850→                </ScrollArea>
+   851→              )}
+   852→            </CardContent>
+   853→          </Card>
+   854→        </TabsContent>
+   855→      </Tabs>
+   856→    </div>
+   857→  )
+   858→}
+   859→
+   860→// ============================================================================
+   861→// Info Row Sub-component
+   862→// ============================================================================
+   863→function InfoRow({ label, value, valueClassName }: { label: string; value?: string | null; valueClassName?: string }) {
+   864→  return (
+   865→    <div className="flex flex-col gap-0.5">
+   866→      <span className="text-xs text-muted-foreground">{label}</span>
+   867→      <span className={`text-sm font-medium ${valueClassName ?? ''}`}>{value ?? '—'}</span>
+   868→    </div>
+   869→  )
+   870→}
+   871→

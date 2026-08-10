@@ -158,7 +158,7 @@ export function assessProgramRisk(params: {
   for (const activity of activities) {
     if (
       criticalSet.has(activity.activityId) &&
-      activity.status === 'IN_PROGRESS' &&
+      (activity.status === 'IN_PROGRESS_PROG' || activity.status === 'IN_PROGRESS_ACT') &&
       activity.progressPercent > 0 &&
       activity.progressPercent < 100
     ) {

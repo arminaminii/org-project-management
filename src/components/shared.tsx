@@ -16,7 +16,6 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
 import { useAuthStore } from '@/lib/auth-store'
 import {
   DropdownMenu,
@@ -57,6 +56,7 @@ const navItems: { icon: React.ElementType; label: string; view: ViewType; sectio
   { icon: Gauge, label: 'داشبورد عملکرد', view: 'performance', section: 'تحلیلی' },
   { icon: FileSpreadsheet, label: 'ورود و خروج Excel', view: 'import-export', section: 'تنظیمات' },
   { icon: Layers, label: 'معماری سیستم', view: 'architecture', section: 'تنظیمات' },
+  { icon: Clock, label: 'لاگ حسابرسی', view: 'audit-log', section: 'تنظیمات' },
   { icon: BookOpen, label: 'Dictionary', view: 'dictionary', section: 'تنظیمات' },
   { icon: Settings, label: 'تنظیمات', view: 'settings', section: 'تنظیمات' },
 ]
@@ -141,7 +141,6 @@ function Header() {
   const { currentView, breadcrumb } = useAppStore()
   const { user, clearUser } = useAuthStore()
   const [commandOpen, setCommandOpen] = useState(false)
-  const [notifOpen, setNotifOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
 
   const { data: notifData } = useQuery({
@@ -178,6 +177,7 @@ function Header() {
     'users': 'مدیریت کاربران',
     'settings': 'تنظیمات',
     'architecture': 'معماری سیستم',
+    'audit-log': 'لاگ حسابرسی',
     'project-detail': 'جزئیات پروژه',
     'deputy-detail': 'داشبورد معاونت',
     'management-detail': 'داشبورد مدیریت',
@@ -208,22 +208,22 @@ function Header() {
           <kbd className="hidden md:inline-flex h-5 items-center gap-1 rounded border bg-muted px-1 text-[10px]">⌘K</kbd>
         </Button>
 
-        {/* Notifications */}
-        <Sheet open={notifOpen} onOpenChange={setNotifOpen}>
-          <SheetTrigger asChild>
+        {/* Notifications - Bell with Dropdown */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="relative">
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (
-                <Badge className="absolute -top-1 -left-1 h-5 w-5 p-0 flex items-center justify-center text-[10px] bg-destructive text-destructive-foreground">
-                  {unreadCount}
+                <Badge className="absolute -top-1 -left-1 h-5 min-w-[20px] p-0 flex items-center justify-center text-[10px] bg-destructive text-destructive-foreground">
+                  {unreadCount > 99 ? '99+' : unreadCount}
                 </Badge>
               )}
             </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="w-[400px] p-0">
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-[380px] p-0">
             <NotificationPanel />
-          </SheetContent>
-        </Sheet>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         {/* User */}
         <DropdownMenu>

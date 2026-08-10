@@ -1,7 +1,8 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useAppStore } from '@/lib/store'
 import {
   FolderKanban, Calendar, Building2, Flag, Target, Activity,
@@ -249,6 +250,92 @@ function ActivityTreeNode({ node, level = 0 }: { node: ActivityNode; level?: num
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+// ============================================================================
+// Virtualized Activity Tree (for large lists > 50 items)
+// ============================================================================
+function flattenActivityTree(nodes: ActivityNode[], level: number = 0): Array<ActivityNode & { flatLevel: number }> {
+  const result: Array<ActivityNode & { flatLevel: number }> = []
+  for (const node of nodes) {
+    result.push({ ...node, flatLevel: level })
+    if (node.children && node.children.length > 0) {
+      result.push(...flattenActivityTree(node.children, level + 1))
+    }
+  }
+  return result
+}
+
+function VirtualizedActivityTree({ activityTree, allExpanded }: { activityTree: ActivityNode[]; allExpanded: boolean }) {
+  const parentRef = useRef<HTMLDivElement>(null)
+  const ROW_HEIGHT = 44
+
+  const flatItems = useMemo(
+    () => flattenActivityTree(activityTree, allExpanded ? 100 : 0),
+    [activityTree, allExpanded]
+  )
+
+  const virtualizer = useVirtualizer({
+    count: flatItems.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  })
+
+  return (
+    <div
+      ref={parentRef}
+      className="overflow-auto"
+      style={{ maxHeight: '60vh' }}
+    >
+      <div
+        style={{
+          height: `${virtualizer.getTotalSize()}px`,
+          width: '100%',
+          position: 'relative',
+        }}
+      >
+        {virtualizer.getVirtualItems().map((virtualItem) => {
+          const node = flatItems[virtualItem.index]
+          return (
+            <div
+              key={virtualItem.key}
+              style={{
+                position: 'absolute',
+                top: 0,
+                right: 0,
+                width: '100%',
+                height: `${virtualItem.size}px`,
+                transform: `translateY(${virtualItem.start}px)`,
+              }}
+              className="flex items-center gap-2 px-3 hover:bg-accent/50 transition-colors"
+            >
+              <span
+                className="text-sm font-medium truncate flex-1 min-w-0"
+                style={{ paddingRight: `${node.flatLevel * 24 + 12}px` }}
+              >
+                {node.activityName}
+              </span>
+              {getActivityTypeBadge(node.activityType)}
+              {node.weight != null && (
+                <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                  وزن: {node.weight}
+                </span>
+              )}
+              <div className="w-20 shrink-0 hidden sm:block">
+                <ProgressBar value={node.progressPercent} size="sm" showLabel />
+              </div>
+              {node.status && (
+                <Badge variant={getStatusBadgeVariant(node.status.name)} className="text-[10px] shrink-0">
+                  {node.status.name}
+                </Badge>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -576,6 +663,11 @@ export default function ProjectDetailView() {
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   فعالیتی ثبت نشده است
                 </div>
+              ) : totalActivities > 50 ? (
+                <VirtualizedActivityTree
+                  activityTree={program.activityTree}
+                  allExpanded={allExpanded}
+                />
               ) : (
                 <ScrollArea className="max-h-[60vh]">
                   {program.activityTree.map((node) => (

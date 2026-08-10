@@ -107,10 +107,10 @@ export async function GET(
     // Program summary
     const totalPrograms = programs.length
     const completedPrograms = programs.filter(
-      (p) => p.status?.statusCode === 'COMPLETED'
+      (p) => p.status?.statusCode === 'COMPLETED_PROG'
     ).length
     const inProgressPrograms = programs.filter(
-      (p) => p.status?.statusCode === 'IN_PROGRESS'
+      (p) => p.status?.statusCode === 'IN_PROGRESS_PROG'
     ).length
 
     // Delayed projects
@@ -118,7 +118,7 @@ export async function GET(
     const delayedPrograms = programs.filter(
       (p) =>
         (p.plannedEndDate && p.plannedEndDate < now && p.progressPercent < 100) ||
-        p.status?.statusCode === 'DELAYED'
+        p.status?.statusCode === 'DELAYED_PROG'
     )
 
     return NextResponse.json({
