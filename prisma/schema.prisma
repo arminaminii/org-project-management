@@ -1,0 +1,449 @@
+// ============================================================================
+//  Organizational Program & Project Management System
+//  Prisma Schema - adapted from PostgreSQL schema.sql for SQLite
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+//  REFERENCE / DICTIONARY LAYER
+// ============================================================================
+
+model StatusDictionary {
+  statusId    Int      @id @default(autoincrement())
+  statusCode  String   @unique
+  statusName  String
+  entityType  String   // PROGRAM / ACTIVITY
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  programs  Program[]
+  activities Activity[]
+}
+
+model FiscalYear {
+  fiscalYearId Int      @id @default(autoincrement())
+  yearCode     String   @unique
+  startDate    DateTime
+  endDate      DateTime
+  isActive     Boolean  @default(true)
+
+  programs         Program[]
+  activityTimings  ActivityTiming[]
+  importBatches    ImportBatch[]
+}
+
+model MeasurementPeriod {
+  measurementPeriodId Int      @id @default(autoincrement())
+  periodCode         String   @unique
+  periodName         String
+  monthCount         Int?
+  isActive           Boolean  @default(true)
+
+  programKpis ProgramKpi[]
+}
+
+// ============================================================================
+//  ORGANIZATION (self-referential tree)
+// ============================================================================
+
+model Organization {
+  organizationId      Int      @id @default(autoincrement())
+  organizationCode    String   @unique
+  organizationName    String
+  organizationType    String   // COMPANY / DEPUTY / MANAGEMENT / UNIT / OFFICE / GROUP / OTHER
+  parentOrganizationId Int?
+  hierarchyLevel      Int      // 0 company, 1 deputy, 2 management, 3 unit
+  hierarchyPath       String?  // materialized '/1/5/15/'
+  sortOrder           Int      @default(0)
+  responsiblePersonId Int?
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime?
+  deletedAt           DateTime?
+
+  parent             Organization?         @relation("OrgChildren", fields: [parentOrganizationId], references: [organizationId])
+  children           Organization[]        @relation("OrgChildren")
+  aliases            OrganizationAlias[]
+  ownedPrograms      Program[]             @relation("ProgramOwner")
+  programUnits       ProgramUnit[]         @relation("UnitPrograms")
+  activityUnits      ActivityUnit[]        @relation("UnitActivities")
+  rawProgramHeaders  RawProgramHeader[]
+  responsibleUser    User?                 @relation("ResponsibleFor", fields: [responsiblePersonId], references: [userId])
+  createdByUser      User?                 @relation("OrgCreatedBy", fields: [createdBy], references: [userId])
+  updatedByUser      User?                 @relation("OrgUpdatedBy", fields: [updatedBy], references: [userId])
+  users              User[]                @relation("UserOrg")
+  createdBy          Int?
+  updatedBy          Int?
+
+  @@index([parentOrganizationId])
+  @@index([organizationType])
+  @@index([hierarchyPath])
+}
+
+model OrganizationAlias {
+  aliasId        Int      @id @default(autoincrement())
+  organizationId Int
+  aliasName      String
+  aliasType      String   @default("ALIAS") // ABBREVIATION / ALIAS / SYNONYM / LEGACY / TYPO / IMPORTED / ALT
+  source         String?
+  confidenceScore Float   @default(1.0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [organizationId])
+
+  @@unique([organizationId, aliasName])
+}
+
+model DictionaryTerm {
+  termId         Int      @id @default(autoincrement())
+  entityType     String   // UNIT / PROGRAM / PERIOD
+  canonicalId    Int
+  originalTerm   String
+  normalizedTerm String?
+  termType       String?  // alias_type_enum
+  source         String?
+  confidence     Float?
+  notes          String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  @@index([entityType, canonicalId])
+  @@index([originalTerm])
+}
+
+// ============================================================================
+//  USERS
+// ============================================================================
+
+model User {
+  userId         Int      @id @default(autoincrement())
+  username       String   @unique
+  fullName       String?
+  organizationId Int?
+  email          String?  @unique
+  passwordHash   String?
+  role           String   @default("VIEWER") // SUPER_ADMIN / COMPANY_MANAGER / DEPUTY_MANAGER / MANAGEMENT_MANAGER / PROJECT_MANAGER / COLLABORATOR / VIEWER
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime?
+  deletedAt      DateTime?
+
+  organization           Organization?          @relation("UserOrg", fields: [organizationId], references: [organizationId])
+  responsibleOrganizations Organization[]       @relation("ResponsibleFor")
+  orgCreatedBy           Organization[]         @relation("OrgCreatedBy")
+  orgUpdatedBy           Organization[]         @relation("OrgUpdatedBy")
+  programCreatedBy       Program[]             @relation("ProgramCreatedBy")
+  programUpdatedBy       Program[]             @relation("ProgramUpdatedBy")
+  activityCreatedBy      Activity[]            @relation("ActivityCreatedBy")
+  activityUpdatedBy      Activity[]            @relation("ActivityUpdatedBy")
+  importBatches          ImportBatch[]
+  progressRecorded       ProgressHistory[]
+  auditChanges           AuditLog[]
+  notifications          Notification[]
+}
+
+// ============================================================================
+//  RAW IMPORT LAYER
+// ============================================================================
+
+model ImportBatch {
+  batchId       Int      @id @default(autoincrement())
+  sourceFileName String
+  sheetName     String
+  fiscalYearId  Int?
+  importedAt    DateTime @default(now())
+  importedBy    Int?
+  status        String   @default("NEW") // NEW / PARSED / MAPPED / VALIDATED / LOADED / FAILED
+  notes         String?
+
+  fiscalYear    FiscalYear?     @relation(fields: [fiscalYearId], references: [fiscalYearId])
+  importer      User?           @relation(fields: [importedBy], references: [userId])
+  rawHeaders    RawProgramHeader[]
+  rawActivities RawActivityRow[]
+}
+
+model RawProgramHeader {
+  rawId            Int      @id @default(autoincrement())
+  batchId          Int
+  organizationId   Int?
+  rowNumber        Int
+  rawProjectTitle  String?
+  rawManagerName   String?
+  rawProgramTitle  String?
+  rawProgramNo     String?
+  rawWeight        String?
+  rawStartDate     String?
+  rawEndDate       String?
+  rawGoal          String?
+  rawAllCells      String   @default("{}") // JSON
+  importedAt       DateTime @default(now())
+
+  batch         ImportBatch  @relation(fields: [batchId], references: [batchId], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [organizationId])
+  programs     Program[]
+  programUnits ProgramUnit[]
+}
+
+model RawActivityRow {
+  rawId           Int      @id @default(autoincrement())
+  batchId         Int
+  rowNumber       Int
+  sequenceNo      Int?
+  rawDescription  String?
+  rawWeight       String?
+  rawExecutingUnits String?
+  rawObjective    String?
+  rawPrerequisite String?
+  rawMonthMarks   String?
+  rawNotes        String?
+  rawAllCells     String   @default("{}") // JSON
+  importedAt      DateTime @default(now())
+
+  batch     ImportBatch   @relation(fields: [batchId], references: [batchId], onDelete: Cascade)
+  activities Activity[]
+  activityUnits ActivityUnit[]
+}
+
+// ============================================================================
+//  MASTER / TRANSACTIONAL LAYER
+// ============================================================================
+
+model Program {
+  programId          Int      @id @default(autoincrement())
+  programCode        String   @unique
+  programName        String
+  projectTitle       String?
+  ownerUnitId        Int
+  parentProgramId    Int?
+  fiscalYearId       Int
+  programNumber      String?
+  goal               String?
+  description        String?
+  plannedStartDate   DateTime?
+  plannedEndDate     DateTime?
+  plannedDurationDays Int?
+  overallWeight      Float?
+  priority           Int?
+  statusId           Int?
+  progressPercent    Float    @default(0)
+  progressAsOf      DateTime?
+  rawHeaderId        Int?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  createdBy          Int?
+  updatedAt          DateTime?
+  updatedBy          Int?
+  deletedAt          DateTime?
+
+  ownerUnit     Organization     @relation("ProgramOwner", fields: [ownerUnitId], references: [organizationId])
+  parentProgram Program?        @relation("ProgramChildren", fields: [parentProgramId], references: [programId])
+  childPrograms Program[]       @relation("ProgramChildren")
+  fiscalYear    FiscalYear      @relation(fields: [fiscalYearId], references: [fiscalYearId])
+  status        StatusDictionary? @relation(fields: [statusId], references: [statusId])
+  rawHeader     RawProgramHeader? @relation(fields: [rawHeaderId], references: [rawId])
+  creator       User?           @relation("ProgramCreatedBy", fields: [createdBy], references: [userId])
+  updater       User?           @relation("ProgramUpdatedBy", fields: [updatedBy], references: [userId])
+  activities    Activity[]
+  programUnits  ProgramUnit[]
+  kpis          ProgramKpi[]
+  risks         ProgramRisk[]
+  resources     ProgramResource[]
+  progressHistory ProgressHistory[]
+
+  @@index([ownerUnitId])
+  @@index([parentProgramId])
+  @@index([fiscalYearId])
+  @@index([statusId])
+}
+
+model Activity {
+  activityId       Int      @id @default(autoincrement())
+  programId        Int
+  parentActivityId Int?
+  activityCode     String?  @unique
+  activityName     String
+  description      String?
+  activityType     String   @default("TASK") // TASK / SUBTASK / MILESTONE / PHASE
+  sequenceNo       Int?
+  objective        String?
+  prerequisiteNote String?
+  weight           Float?
+  weightIsPercent  Boolean  @default(false)
+  plannedStartDate DateTime?
+  plannedEndDate   DateTime?
+  durationDays     Int?
+  progressPercent  Float    @default(0)
+  statusId         Int?
+  isMilestone      Boolean  @default(false)
+  rawRowId         Int?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  createdBy        Int?
+  updatedAt        DateTime?
+  updatedBy        Int?
+  deletedAt        DateTime?
+
+  program       Program          @relation(fields: [programId], references: [programId], onDelete: Cascade)
+  parentActivity Activity?       @relation("ActivityChildren", fields: [parentActivityId], references: [activityId])
+  childActivities Activity[]     @relation("ActivityChildren")
+  status        StatusDictionary? @relation(fields: [statusId], references: [statusId])
+  rawRow        RawActivityRow?  @relation(fields: [rawRowId], references: [rawId])
+  creator       User?           @relation("ActivityCreatedBy", fields: [createdBy], references: [userId])
+  updater       User?           @relation("ActivityUpdatedBy", fields: [updatedBy], references: [userId])
+  timings       ActivityTiming[]
+  predecessorDeps ActivityDependency[] @relation("Predecessor")
+  successorDeps   ActivityDependency[] @relation("Successor")
+  activityUnits  ActivityUnit[]
+  progressHistory ProgressHistory[]
+
+  @@index([programId])
+  @@index([parentActivityId])
+  @@index([statusId])
+}
+
+model ActivityTiming {
+  activityTimingId Int      @id @default(autoincrement())
+  activityId       Int
+  fiscalYearId     Int
+  periodMonth      Int      // 1..12 (Jalali)
+  planned          Boolean  @default(false)
+  actual           Boolean  @default(false)
+
+  activity   Activity  @relation(fields: [activityId], references: [activityId], onDelete: Cascade)
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [fiscalYearId])
+
+  @@unique([activityId, fiscalYearId, periodMonth])
+}
+
+model ActivityDependency {
+  dependencyId          Int      @id @default(autoincrement())
+  predecessorActivityId Int
+  successorActivityId   Int
+  dependencyType        String   @default("FS") // FS / SS / FF / SF
+  lagDays              Int      @default(0)
+  source               String?  // PREREQ_NOTE / MANUAL
+  createdAt            DateTime @default(now())
+
+  predecessor Activity @relation("Predecessor", fields: [predecessorActivityId], references: [activityId], onDelete: Cascade)
+  successor   Activity @relation("Successor", fields: [successorActivityId], references: [activityId], onDelete: Cascade)
+}
+
+model ProgramUnit {
+  programUnitId      Int      @id @default(autoincrement())
+  programId          Int
+  unitId             Int
+  roleType           String   @default("COLLABORATOR") // OWNER / RESPONSIBLE / COLLABORATOR / SUPERVISOR / CONSULTANT / APPROVER
+  isPrimary          Boolean  @default(false)
+  participationPercent Float?
+  rawHeaderId        Int?
+  createdAt          DateTime @default(now())
+
+  program   Program       @relation(fields: [programId], references: [programId], onDelete: Cascade)
+  unit      Organization  @relation("UnitPrograms", fields: [unitId], references: [organizationId])
+  rawHeader RawProgramHeader? @relation(fields: [rawHeaderId], references: [rawId])
+
+  @@unique([programId, unitId, roleType])
+}
+
+model ActivityUnit {
+  activityUnitId Int      @id @default(autoincrement())
+  activityId     Int
+  unitId         Int
+  roleType       String   @default("EXECUTOR") // EXECUTOR / COLLABORATOR / SUPERVISOR
+  rawRowId       Int?
+  createdAt      DateTime @default(now())
+
+  activity Activity         @relation(fields: [activityId], references: [activityId], onDelete: Cascade)
+  unit     Organization     @relation("UnitActivities", fields: [unitId], references: [organizationId])
+  rawRow   RawActivityRow?  @relation(fields: [rawRowId], references: [rawId])
+
+  @@unique([activityId, unitId, roleType])
+}
+
+model ProgramKpi {
+  programKpiId        Int      @id @default(autoincrement())
+  programId           Int
+  indicatorName       String
+  idealTarget         String?
+  measurementPeriodId Int?
+  sequenceNo          Int      @default(1)
+
+  program          Program          @relation(fields: [programId], references: [programId], onDelete: Cascade)
+  measurementPeriod MeasurementPeriod? @relation(fields: [measurementPeriodId], references: [measurementPeriodId])
+}
+
+model ProgramRisk {
+  programRiskId Int      @id @default(autoincrement())
+  programId     Int
+  riskType      String   // EXECUTION / NON_EXECUTION
+  description   String
+
+  program Program @relation(fields: [programId], references: [programId], onDelete: Cascade)
+}
+
+model ProgramResource {
+  programResourceId Int      @id @default(autoincrement())
+  programId         Int
+  resourceType      String   // BUDGET / EQUIPMENT / SURPLUS_HR
+  amount            Float?
+  quantity          Float?
+  description       String?
+
+  program Program @relation(fields: [programId], references: [programId], onDelete: Cascade)
+}
+
+model ProgressHistory {
+  progressId              Int      @id @default(autoincrement())
+  activityId              Int?
+  programId               Int?
+  reportDate              DateTime
+  plannedProgressPercent  Float?
+  actualProgressPercent   Float?
+  comment                 String?
+  recordedBy              Int?
+  createdAt               DateTime @default(now())
+
+  activity Activity? @relation(fields: [activityId], references: [activityId], onDelete: Cascade)
+  program  Program?  @relation(fields: [programId], references: [programId], onDelete: Cascade)
+  recorder User?     @relation(fields: [recordedBy], references: [userId])
+
+  @@index([activityId, reportDate])
+  @@index([programId, reportDate])
+}
+
+model AuditLog {
+  auditId   Int      @id @default(autoincrement())
+  tableName String
+  rowPk     Int
+  action    String   // I / U / D
+  oldData   String?  // JSON
+  newData   String?  // JSON
+  changedBy Int?
+  changedAt DateTime @default(now())
+
+  changer User? @relation(fields: [changedBy], references: [userId])
+}
+
+model Notification {
+  notificationId Int      @id @default(autoincrement())
+  userId         Int
+  title          String
+  message        String
+  type           String   @default("INFO") // INFO / WARNING / ERROR / SUCCESS
+  isRead         Boolean  @default(false)
+  entityType     String?  // PROGRAM / ACTIVITY
+  entityId       Int?
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [userId])
+}
